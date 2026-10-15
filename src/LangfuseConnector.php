@@ -1,0 +1,59 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Lightit\Langfuse;
+
+use Illuminate\Support\Facades\Config;
+use Saloon\Contracts\Authenticator;
+use Saloon\Exceptions\Request\FatalRequestException;
+use Saloon\Exceptions\Request\RequestException;
+use Saloon\Http\Auth\BasicAuthenticator;
+use Saloon\Http\Connector;
+use Saloon\Http\Request;
+use Saloon\Traits\Plugins\AcceptsJson;
+use Saloon\Traits\Plugins\HasTimeout;
+
+final class LangfuseConnector extends Connector
+{
+    use AcceptsJson;
+    use HasTimeout;
+
+    public int|null $tries = 3;
+
+    public int|null $retryInterval = 1000;
+
+    public bool|null $useExponentialBackoff = true;
+
+    public bool|null $throwOnMaxTries = true;
+
+    protected int $connectTimeout = 5;
+
+    protected int $requestTimeout = 20;
+
+    public function resolveBaseUrl(): string
+    {
+        return Config::string('langfuse.host');
+    }
+
+    protected function defaultAuth(): Authenticator
+    {
+        return new BasicAuthenticator(
+            Config::string('langfuse.public_key'),
+            Config::string('langfuse.secret_key'),
+        );
+    }
+
+    /**
+     * A 400 means the batch itself is malformed — Langfuse rejects an export all-or-nothing — so
+     * replaying it only repeats the rejection.
+     */
+    public function handleRetry(FatalRequestException|RequestException $exception, Request $request): bool
+    {
+        if ($exception instanceof FatalRequestException) {
+            return true;
+        }
+
+        return in_array($exception->getResponse()->status(), [429, 502, 503, 504], true);
+    }
+}

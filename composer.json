@@ -1,0 +1,47 @@
+{
+    "name": "lightit/laravel-langfuse",
+    "description": "Langfuse tracing and prompt management for laravel/ai, exported over OTLP.",
+    "type": "library",
+    "license": "proprietary",
+    "require": {
+        "php": "^8.4",
+        "illuminate/support": "^13.0",
+        "laravel/ai": "^0.11.0",
+        "saloonphp/saloon": "^4.0"
+    },
+    "require-dev": {
+        "larastan/larastan": "^3.10",
+        "orchestra/testbench": "^11.0",
+        "pestphp/pest": "^5.1",
+        "pestphp/pest-plugin-laravel": "^5.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Lightit\\Langfuse\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Lightit\\Langfuse\\Tests\\": "tests/"
+        }
+    },
+    "extra": {
+        "laravel": {
+            "providers": [
+                "Lightit\\Langfuse\\LangfuseServiceProvider"
+            ]
+        }
+    },
+    "scripts": {
+        "test": "pest",
+        "analyse": "phpstan analyse"
+    },
+    "config": {
+        "sort-packages": true,
+        "allow-plugins": {
+            "pestphp/pest-plugin": true
+        }
+    },
+    "minimum-stability": "stable",
+    "prefer-stable": true
+}
