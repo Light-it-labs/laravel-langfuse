@@ -9,10 +9,7 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
-use Illuminate\Support\Facades\Log;
-use Lightit\Langfuse\LangfuseConnector;
-use Lightit\Langfuse\Requests\ExportTracesRequest;
-use Throwable;
+use Lightit\Langfuse\Export\HttpExporter;
 
 class ExportTracesJob implements ShouldQueue
 {
@@ -28,14 +25,12 @@ class ExportTracesJob implements ShouldQueue
     {
     }
 
-    public function handle(LangfuseConnector $connector): void
+    /**
+     * A 200 only means Langfuse accepted the batch for async conversion, so a lost export is never
+     * observable downstream either way; the exporter logs it and the job never fails the queue.
+     */
+    public function handle(HttpExporter $exporter): void
     {
-        try {
-            $connector->send(new ExportTracesRequest($this->payload));
-        } catch (Throwable $exception) {
-            // A 200 here only means Langfuse accepted the batch for async conversion, so a lost
-            // export is never observable downstream either way — it must not fail the queue.
-            Log::warning('Could not export traces to Langfuse.', ['reason' => $exception->getMessage()]);
-        }
+        $exporter->send($this->payload);
     }
 }

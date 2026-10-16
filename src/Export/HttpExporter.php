@@ -4,33 +4,52 @@ declare(strict_types=1);
 
 namespace Lightit\Langfuse\Export;
 
-use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Log;
 use Lightit\Langfuse\LangfuseConnector;
-use Lightit\Langfuse\Otel\OtelTracePayload;
 use Lightit\Langfuse\Requests\ExportTracesRequest;
 use Throwable;
 
 /**
- * Sends one batch to Langfuse's OTLP endpoint in the calling process.
+ * Sends ended observations to Langfuse's OTLP endpoint in the calling process, one request per
+ * batch that fits the request cap.
  */
 final readonly class HttpExporter implements Exporter
 {
     public function __construct(
         private LangfuseConnector $connector,
+        private int $maxRequestBytes = OtlpBatches::MAX_REQUEST_BYTES,
     ) {
     }
 
     public function export(array $spans): void
     {
-        if ($spans === []) {
+        try {
+            $payloads = OtlpBatches::payloads($spans, $this->maxRequestBytes);
+        } catch (Throwable $exception) {
+            Log::warning('Could not export traces to Langfuse.', ['reason' => $exception->getMessage()]);
+
             return;
         }
 
+        foreach ($payloads as $payload) {
+            $this->send($payload);
+        }
+    }
+
+    /**
+     * Sends one payload. A failure is logged once and the payload dropped, so the next batch still
+     * goes out.
+     *
+     * @param array<string, mixed> $payload
+     */
+    public function send(array $payload): void
+    {
         try {
-            $this->connector->send(new ExportTracesRequest(
-                OtelTracePayload::wrap($spans, Config::string('app.name')),
-            ));
+            $response = $this->connector->send(new ExportTracesRequest($payload));
+
+            if ($response->failed()) {
+                Log::warning('Could not export traces to Langfuse.', ['status' => $response->status()]);
+            }
         } catch (Throwable $exception) {
             // A lost batch is never observable downstream either way, so it must not fail the app.
             Log::warning('Could not export traces to Langfuse.', ['reason' => $exception->getMessage()]);
