@@ -1,7 +1,7 @@
 # Export and runtime lifecycle
 
 Type: grilling
-Status: open
+Status: resolved
 Blocked by: 01, 05
 
 ## Question
@@ -9,3 +9,56 @@ Blocked by: 01, 05
 How and when do traces leave the application? Decide queued job versus after-response versus synchronous export, and the behaviour on the `sync` queue connection and when no worker runs. Decide how state is isolated per HTTP request, per queue job and per Octane request (including concurrent ones), and how long-running jobs with many agent calls are handled. Decide where sampling and `tracing_enabled` are evaluated, and what `flush()` means. Keep parity with the Python SDK's batching semantics where Laravel allows it.
 
 Also decide, from [Trace unit and nesting](05-trace-unit-and-nesting.md): a safety-net flush at request or job end for traces that never close, and how coroutine-concurrent runs in one Octane process are kept apart, given laravel/ai's process-static `ParentInvocation`.
+
+## Answer
+
+Python v5's semantics: export on observation end, in batches, off the caller's path, never throwing. They are mapped onto PHP's lifecycle, which has no background thread. Sources: [Python SDK tracing surface](01-python-sdk-tracing-surface.md) §6–8 and [laravel/ai invocation lifecycle](02-laravel-ai-invocation-lifecycle.md) §2e and §3.
+
+**E1. What gets exported.** As in Python, an observation enters the export buffer when it **ends**, not when its trace ends. Traces therefore stream in across batches, and a long job shows progress.
+
+**E2. When the buffer drains.** These replace the batch span processor's timer:
+- **(a) End of each unit of work.** HTTP request (after the response is sent), queue job (`JobProcessed`/`JobFailed`), Artisan command (`terminating`) and Octane request (`RequestTerminated`).
+- **(b) Inline, mid-run.** When the buffer reaches `flush_at` observations (default 512), or when an observation ends more than `flush_interval` seconds (default 5) after the last export. This covers long jobs.
+- **(c) Explicitly,** through `Langfuse::flush()`.
+
+The buffer is capped at 2048 observations. When it is full, the oldest is dropped with one warning per unit of work.
+
+**E3. Transport (Laravel-only, confirmed by the user).** By default the export is an HTTP call made after the response is sent: Laravel's `defer()` on HTTP, and inline at the end of jobs and commands. This is the closest thing to Python's background thread: no user latency and no queue dependency. `LANGFUSE_EXPORT=queue` keeps today's `ExportTracesJob` for apps that prefer it. On the `sync` connection the queue mode exports inline.
+
+**E4. Wire format and failure**
+- OTLP/JSON with gzip, Basic auth, and the headers `x-langfuse-ingestion-version: 4`, `x-langfuse-sdk-name: laravel-langfuse` and `x-langfuse-sdk-version`.
+- The timeout is `LANGFUSE_TIMEOUT` (default 5 s).
+- A failed export is logged once and dropped, with no retry storm.
+
+**E5. Isolation**
+- The tracer is `scoped`, so each HTTP request, queue job and Octane request starts clean.
+- The open-observation stack lives in the tracer.
+- Cross-boundary state travels in hidden `Context`: trace id, parent observation id, sampling decision and propagated attributes. Context is what crosses into queued jobs.
+- Octane runs one request per worker at a time. `Octane::concurrently` tasks run in separate task workers without our state, so agents inside them become their own traces (documented).
+- Coroutine-concurrent runs in one process aren't supported. Neither is `laravel/ai`'s process-static `ParentInvocation`.
+
+**E6. Safety net.** At the end of a unit of work, every observation still open is ended with level WARNING and the status message `"Not ended before the request finished"`, then flushed. Typical causes are an abandoned stream or a crash between events. This diverges from Python, which drops unended spans, because a PHP process won't live to end them later.
+
+**E7. Sampling**
+- `LANGFUSE_SAMPLE_RATE` (0–1, default 1) is evaluated once per trace, when its root opens, with OpenTelemetry's `TraceIdRatioBased` formula: keep iff the low 64 bits of the trace id are below `round(rate × 2^64)`.
+- The decision travels with the trace, including through `Context` into queued jobs.
+- A sampled-out trace records nothing: no masking, no serialization, no buffering.
+
+**E8. `tracing_enabled`**
+- `LANGFUSE_TRACING_ENABLED` (default true, as in Python) replaces `LANGFUSE_ENABLED`.
+- Tracing is also off when the public or secret key is missing. That case logs nothing, because a warning on every request would be noise.
+- When off, the tracer is a no-op. Listeners return immediately, `observe` just runs the closure, and prompt management works independently.
+- With content capture off by default, installing the package and setting keys traces structure, usage and cost, but not content.
+
+**E9. Environment and release**
+- `langfuse.environment` comes from `LANGFUSE_TRACING_ENVIRONMENT`, falling back to `APP_ENV` when it's valid.
+- `langfuse.release` comes from `LANGFUSE_RELEASE`.
+- Both are stamped on every observation and on the resource.
+- Metadata encoding was verified on 4.59.0 after the [oracle research](14-python-parity-test-oracle.md) flagged that the server's per-key decoding is gated to `langfuse-sdk` scopes:
+  - **Observation metadata** goes as one JSON object in `langfuse.observation.metadata`. The server flattens it to dotted keys (`ctx.a.b`) for any scope, which is exactly what Python v5 reads back as.
+  - **Propagated trace metadata** stays per key: `langfuse.trace.metadata.<k>`, JSON-encoded, as in v5. On 4.59.0 it reads back decoded (`"prod"` → `prod`, `5` → 5, objects as objects).
+  - Raw unencoded strings are rejected as an option because they are lossy: `"5"` reads back as the number 5.
+  - The instrumentation scope stays `lightit.laravel-langfuse`. The package never claims the `langfuse-sdk` scope, which would impersonate the official SDK. The cost is one extra read-back key, `attributes.langfuse.observation.type`, which the server copies for non-SDK scopes.
+  - `OtelEncodingTest` pins all of this.
+
+**E10. `flush()`** synchronously exports every ended, buffered observation. Open ones aren't exported. It is the call for tests and long-lived CLI loops.
