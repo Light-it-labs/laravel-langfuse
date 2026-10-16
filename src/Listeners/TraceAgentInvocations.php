@@ -138,6 +138,7 @@ final class TraceAgentInvocations
                 promptName: $run->promptName,
                 promptVersion: $run->promptVersion,
             );
+            $this->inheritRunSession($run, $run->generations[$event->stepNumber]);
         });
     }
 
@@ -223,6 +224,7 @@ final class TraceAgentInvocations
                 input: $this->tracer->capturesContent() ? $event->arguments : null,
             );
 
+            $this->inheritRunSession($run, $tool);
             $run->tools[$event->toolInvocationId] = $tool;
             $this->tools[$event->toolInvocationId] = $tool;
             $this->tracer->activate($tool);
@@ -383,6 +385,19 @@ final class TraceAgentInvocations
         return $this->tracer->claimReservedParent($invocationId)
             ?? $this->tracer->current()
             ?? $this->tools[$prompt->parentToolInvocationId ?? ''] ?? null;
+    }
+
+    /**
+     * A session stamped on the run (a continued conversation) is not a scope in force, so its
+     * children only carry it when given it explicitly.
+     */
+    private function inheritRunSession(AgentRun $run, Observation $child): void
+    {
+        $sessionId = $run->observation->propagated->sessionId;
+
+        if ($sessionId !== null && $child->propagated->sessionId === null) {
+            $child->propagate(PropagatedAttributes::make(sessionId: $sessionId));
+        }
     }
 
     /**
