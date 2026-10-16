@@ -108,7 +108,7 @@ describe('recording', function (): void {
                 'statusMessage' => null,
                 'input' => [['role' => 'user', 'content' => 'Where is my order?']],
                 'output' => 'In transit.',
-                'metadata' => ['step' => 0, 'nested.a.b' => 1, 'list' => [1, 2], 'nothing' => [], 'code' => 5, 'feature' => 'inbox'],
+                'metadata' => ['step' => 0, 'nested' => ['a' => ['b' => 1]], 'list' => [1, 2], 'nothing' => [], 'code' => '5', 'feature' => 'inbox'],
                 'model' => 'gpt-4o',
                 'modelParameters' => ['temperature' => 0.2, 'stop' => '["END"]', 'stream' => 'true'],
                 'usageDetails' => ['input' => 812, 'output' => 64, 'total' => 876],

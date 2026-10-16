@@ -22,11 +22,12 @@ final readonly class LangfuseAttributes
     public const OBSERVATION_STATUS_MESSAGE = 'langfuse.observation.status_message';
 
     /**
-     * Observation metadata travels as one JSON object here. Langfuse flattens it to dotted keys for
-     * any instrumentation scope, which is the shape the Python SDK reads back as; the per-key form
-     * Python sends is only decoded for the official `langfuse-sdk` scope.
+     * One attribute per top-level key, each value JSON-encoded, as the Python SDK v5 sends it.
+     * Langfuse decodes these for any scope, so a string stays a string. A single JSON object under
+     * `langfuse.observation.metadata` would read back with dotted keys, but Langfuse JSON-parses
+     * its string leaves, so "00123" would come back as the number 123.
      */
-    public const OBSERVATION_METADATA = 'langfuse.observation.metadata';
+    public const OBSERVATION_METADATA_PREFIX = 'langfuse.observation.metadata.';
 
     public const OBSERVATION_MODEL_NAME = 'langfuse.observation.model.name';
 

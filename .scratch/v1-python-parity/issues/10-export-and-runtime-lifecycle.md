@@ -55,7 +55,7 @@ The buffer is capped at 2048 observations. When it is full, the oldest is droppe
 - `langfuse.release` comes from `LANGFUSE_RELEASE`.
 - Both are stamped on every observation and on the resource.
 - Metadata encoding was verified on 4.59.0 after the [oracle research](14-python-parity-test-oracle.md) flagged that the server's per-key decoding is gated to `langfuse-sdk` scopes:
-  - **Observation metadata** goes as one JSON object in `langfuse.observation.metadata`. The server flattens it to dotted keys (`ctx.a.b`) for any scope, which is exactly what Python v5 reads back as.
+  - **Observation metadata** goes per key, `langfuse.observation.metadata.<k>`, JSON-encoded, as in v5. *Revised during the Phase 2 merge:* the first choice, one JSON object in `langfuse.observation.metadata`, read back with Python's dotted keys, but the Python differential (ticket 14) showed Langfuse JSON-parses that object's string leaves, so `"42"` read back as `42`. Per key keeps strings as strings. Nested values read back as one object under their top-level key rather than dotted, a known difference in `tests/E2e/python/known_differences.json`.
   - **Propagated trace metadata** stays per key: `langfuse.trace.metadata.<k>`, JSON-encoded, as in v5. On 4.59.0 it reads back decoded (`"prod"` → `prod`, `5` → 5, objects as objects).
   - Raw unencoded strings are rejected as an option because they are lossy: `"5"` reads back as the number 5.
   - The instrumentation scope stays `lightit.laravel-langfuse`. The package never claims the `langfuse-sdk` scope, which would impersonate the official SDK. The cost is one extra read-back key, `attributes.langfuse.observation.type`, which the server copies for non-SDK scopes.

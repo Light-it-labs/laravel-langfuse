@@ -67,10 +67,15 @@ final readonly class RecordedObservation
         };
 
         $traceMetadata = [];
+        $observationMetadata = [];
 
         foreach ($attributes as $key => $value) {
             if (str_starts_with($key, LangfuseAttributes::TRACE_METADATA_PREFIX) && is_string($value)) {
                 $traceMetadata[substr($key, strlen(LangfuseAttributes::TRACE_METADATA_PREFIX))] = $value;
+            }
+
+            if (str_starts_with($key, LangfuseAttributes::OBSERVATION_METADATA_PREFIX) && is_string($value)) {
+                $observationMetadata[substr($key, strlen(LangfuseAttributes::OBSERVATION_METADATA_PREFIX))] = $value;
             }
         }
 
@@ -89,7 +94,7 @@ final readonly class RecordedObservation
             statusMessage: $string(LangfuseAttributes::OBSERVATION_STATUS_MESSAGE),
             input: ReadBack::content($string(LangfuseAttributes::OBSERVATION_INPUT)),
             output: ReadBack::content($string(LangfuseAttributes::OBSERVATION_OUTPUT)),
-            metadata: ReadBack::metadata($string(LangfuseAttributes::OBSERVATION_METADATA), $traceMetadata),
+            metadata: ReadBack::metadata($observationMetadata, $traceMetadata),
             model: $string(LangfuseAttributes::OBSERVATION_MODEL_NAME),
             modelParameters: ReadBack::modelParameters($json(LangfuseAttributes::OBSERVATION_MODEL_PARAMETERS)),
             usageDetails: ReadBack::usage($json(LangfuseAttributes::OBSERVATION_USAGE_DETAILS)),
@@ -125,8 +130,16 @@ final readonly class RecordedObservation
             return true;
         }
 
-        foreach (array_keys($this->metadata) as $key) {
-            if (in_array('messages', explode('.', $key), true)) {
+        return self::hasMessagesKey($this->metadata);
+    }
+
+    /**
+     * @param array<array-key, mixed> $values
+     */
+    private static function hasMessagesKey(array $values): bool
+    {
+        foreach ($values as $key => $value) {
+            if ($key === 'messages' || (is_array($value) && self::hasMessagesKey($value))) {
                 return true;
             }
         }

@@ -4,17 +4,12 @@
         {
             "field": "metadata\\.context(\\..*)?",
             "scenario": "propagated",
-            "reason": "nested trace metadata: Langfuse deep-flattens per-key trace metadata only for langfuse-sdk scopes, so ours reads back as one object under its top-level key"
+            "reason": "nested trace metadata: Langfuse deep-flattens per-key metadata only for langfuse-sdk scopes, so ours reads back as one object under its top-level key"
         },
         {
-            "field": "metadata\\.(numeric_string|bool_string|json_string)",
+            "field": "metadata\\.nested(\\..*)?",
             "scenario": "metadata",
-            "reason": "observation metadata travels as one blob, and Langfuse JSON-parses each string leaf of it, so a string that is valid JSON reads back parsed"
-        },
-        {
-            "field": "metadata\\.nested\\.empty",
-            "scenario": "metadata",
-            "reason": "PHP has no empty object: an empty array encodes as [] and reads back as an empty list, where Python's {} disappears"
+            "reason": "nested observation metadata: sent per key like Python's, but deep-flattened only for langfuse-sdk scopes, so it reads back as one object under its top-level key. A single JSON blob would flatten for any scope, but Langfuse JSON-parses its string leaves (\"00123\" reads back as 123), so per-key encoding was chosen for type fidelity"
         }
     ]
 }

@@ -35,9 +35,6 @@ final readonly class SpanEncoder
             LangfuseAttributes::OBSERVATION_STATUS_MESSAGE => $observation->statusMessage,
             LangfuseAttributes::OBSERVATION_INPUT => self::content($observation->input),
             LangfuseAttributes::OBSERVATION_OUTPUT => self::content($observation->output),
-            LangfuseAttributes::OBSERVATION_METADATA => $observation->metadata === []
-                ? null
-                : self::json($observation->metadata),
             LangfuseAttributes::VERSION => $observation->version ?? $propagated->version,
             LangfuseAttributes::ENVIRONMENT => $propagated->environment ?? $this->environment,
             LangfuseAttributes::RELEASE => $this->release,
@@ -47,6 +44,10 @@ final readonly class SpanEncoder
             LangfuseAttributes::TRACE_TAGS => $propagated->tags === [] ? null : $propagated->tags,
             LangfuseAttributes::TRACE_PUBLIC => $observation->tracePublic ? true : null,
         ];
+
+        foreach ($observation->metadata as $key => $value) {
+            $attributes[LangfuseAttributes::OBSERVATION_METADATA_PREFIX . $key] = self::json($value);
+        }
 
         foreach ($propagated->metadata as $key => $value) {
             $attributes[LangfuseAttributes::TRACE_METADATA_PREFIX . $key] = self::json($value);

@@ -124,7 +124,7 @@ describe('content', function (): void {
 
         expect($attributes['langfuse.observation.input'])->toBe('explicit input')
             ->and($attributes['langfuse.observation.output'])->toBe('explicit output')
-            ->and(json_decode($attributes['langfuse.observation.metadata'], true))->toBe(['step' => 'triage']);
+            ->and($attributes['langfuse.observation.metadata.step'])->toBe('"triage"');
     });
 
     it('leaves the return value out when content capture is off', function (): void {

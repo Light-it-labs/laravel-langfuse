@@ -58,7 +58,15 @@ function ofType(array $spans, string $type): array
  */
 function metadataOf(array $span): array
 {
-    return json_decode($span['attributes'][A::OBSERVATION_METADATA] ?? '{}', true);
+    $metadata = [];
+
+    foreach ($span['attributes'] as $key => $value) {
+        if (str_starts_with($key, A::OBSERVATION_METADATA_PREFIX)) {
+            $metadata[substr($key, strlen(A::OBSERVATION_METADATA_PREFIX))] = json_decode($value, true);
+        }
+    }
+
+    return $metadata;
 }
 
 /**
@@ -168,7 +176,7 @@ describe('prompt()', function (): void {
             ->and($metadata['attachments'])->toBe([
                 ['type' => 'base64-image', 'name' => null, 'mime' => 'image/png', 'size' => 15],
             ])
-            ->and($agent['attributes'][A::OBSERVATION_METADATA])->not->toContain(base64_encode('synthetic-bytes'));
+            ->and(json_encode($agent['attributes']))->not->toContain(base64_encode('synthetic-bytes'));
     });
 });
 
