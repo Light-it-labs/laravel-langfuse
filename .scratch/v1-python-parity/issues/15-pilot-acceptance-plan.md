@@ -53,4 +53,8 @@ The pilot runs `../laravel-langfuse-pilot` against `docker/langfuse` (4.59.0). E
 | Soak: one queue worker, 2,000 traced jobs | 2,000/2,000 traces exported. Memory slope is 3,201 B/job traced and untraced alike: it comes from laravel/ai's fake, the SDK adds none. |
 | Soak: one Octane worker, 2,000 requests | 2,000/2,000 traces with the right `user.id`. Memory flat (8.03 MB traced, 7.27 MB untraced). |
 | Latest Langfuse (4.62.0) | E2e 12/12 and `composer parity` 0 unexpected differences. |
-| More real models | Azure resource from the 1Password note: `gpt-4o` and `gpt-4o-mini` answer and are priced correctly (gpt-4o: 29/8 tokens, $0.000152). `o4-mini`, `gpt-5-mini`, `gpt-5-nano`, `o3-mini` and `gpt-4.1-mini` aren't deployed (404 `DeploymentNotFound`); those failures are traced as ERROR on both the agent and the generation, with the provider's message. Still untested with real calls: a reasoning model, Anthropic cache writes and Gemini thoughts. They need direct provider keys. |
+| More real models | Azure resource from the 1Password note: `gpt-4o` and `gpt-4o-mini` answer and are priced correctly (gpt-4o: 29/8 tokens, $0.000152). `o4-mini`, `gpt-5-mini`, `gpt-5-nano`, `o3-mini` and `gpt-4.1-mini` aren't deployed (404 `DeploymentNotFound`); those failures are traced as ERROR on both the agent and the generation, with the provider's message. A direct OpenAI key (`SYSTEM_OPEN_AI_KEY` from the same note) covers the **reasoning model**:
+- `gpt-5-nano`, capped at 200 tokens: `{input: 28, output_reasoning: 192}` with no `output`, $0.000078, prompt and stream alike.
+- A short answer: `{input: 29, output: 52, output_reasoning: 64}`. Output plus reasoning equals OpenAI's billed 116 output tokens, and $0.000048 matches its price, so reasoning is not double-counted.
+
+Still untested with real calls: Anthropic cache writes and Gemini thoughts. laravel/ai's Gemini provider needs an AI Studio API key, not Vertex service-account credentials. |
