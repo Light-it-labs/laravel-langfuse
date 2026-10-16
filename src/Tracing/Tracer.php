@@ -68,12 +68,56 @@ final class Tracer
 
     private bool $warnedFull = false;
 
+    /**
+     * The Python SDK reports its configuration once, when its client starts; a PHP process stands
+     * in for that start, so a worker or an Octane server reports once and FPM once per request.
+     */
+    private static bool $reportedConfiguration = false;
+
     public function __construct(
         private readonly Exporter $exporter,
         private readonly Masker $masker,
     ) {
         $this->propagation = PropagatedAttributes::none();
         $this->lastExportAt = self::clock();
+        self::reportConfiguration();
+    }
+
+    /**
+     * Python's client start-up messages, word for word: tracing switched off is info, a missing key
+     * is a warning, and either leaves the client disabled.
+     */
+    private static function reportConfiguration(): void
+    {
+        if (self::$reportedConfiguration) {
+            return;
+        }
+
+        self::$reportedConfiguration = true;
+
+        try {
+            if (! Settings::flag('langfuse.tracing_enabled', true)) {
+                Log::info('Configuration: Langfuse tracing is explicitly disabled. No data will be sent to the Langfuse API.');
+            }
+
+            foreach (['public_key' => 'LANGFUSE_PUBLIC_KEY', 'secret_key' => 'LANGFUSE_SECRET_KEY'] as $key => $variable) {
+                if (Settings::text("langfuse.{$key}") === '') {
+                    Log::warning("Authentication error: Langfuse client initialized without {$key}. Client will be disabled. Provide a {$key} parameter or set {$variable} environment variable. ");
+
+                    return;
+                }
+            }
+        } catch (Throwable) {
+            // Reporting must never break the app.
+        }
+    }
+
+    /**
+     * @internal Lets tests see the start-up messages again.
+     */
+    public static function forgetReportedConfiguration(): void
+    {
+        self::$reportedConfiguration = false;
     }
 
     /**

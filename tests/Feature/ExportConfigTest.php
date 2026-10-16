@@ -11,6 +11,7 @@ use Lightit\Langfuse\Otel\OtelSpan;
 use Lightit\Langfuse\Otel\OtelTracePayload;
 use Lightit\Langfuse\Requests\ExportTracesRequest;
 use Lightit\Langfuse\Support\Settings;
+use Lightit\Langfuse\Tracing\Tracer;
 use Saloon\Http\Faking\MockClient;
 use Saloon\Http\Faking\MockResponse;
 use Saloon\Http\PendingRequest;
@@ -235,5 +236,35 @@ describe('the resource', function (): void {
         $keys = array_column(OtelTracePayload::wrap([], 'pilot')['resourceSpans'][0]['resource']['attributes'], 'key');
 
         expect($keys)->not->toContain('langfuse.release');
+    });
+});
+
+describe("the Python SDK's start-up messages", function (): void {
+    beforeEach(function (): void {
+        Tracer::forgetReportedConfiguration();
+        app()->forgetScopedInstances();
+        Log::spy();
+    });
+
+    it('warns once per process that a missing key disables the client', function (): void {
+        Config::set('langfuse.public_key', 'pk-lf-x');
+        Config::set('langfuse.secret_key', '');
+
+        app(Tracer::class);
+        app()->forgetScopedInstances();
+        app(Tracer::class);
+
+        Log::shouldHaveReceived('warning')->once()->with('Authentication error: Langfuse client initialized without secret_key. Client will be disabled. Provide a secret_key parameter or set LANGFUSE_SECRET_KEY environment variable. ');
+    });
+
+    it('notes at info level that tracing is switched off', function (): void {
+        Config::set('langfuse.public_key', 'pk-lf-x');
+        Config::set('langfuse.secret_key', 'sk-lf-x');
+        Config::set('langfuse.tracing_enabled', false);
+
+        app(Tracer::class);
+
+        Log::shouldHaveReceived('info')->once()->with('Configuration: Langfuse tracing is explicitly disabled. No data will be sent to the Langfuse API.');
+        Log::shouldNotHaveReceived('warning');
     });
 });
