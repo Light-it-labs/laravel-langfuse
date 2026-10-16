@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace Lightit\Langfuse;
 
+use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Contracts\Foundation\Application;
+use Illuminate\Log\Context\Events\ContextDehydrating;
+use Illuminate\Log\Context\Events\ContextHydrated;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\ServiceProvider;
@@ -13,6 +16,7 @@ use Lightit\Langfuse\Export\Exporter;
 use Lightit\Langfuse\Export\HttpExporter;
 use Lightit\Langfuse\Listeners\TraceAgentInvocations;
 use Lightit\Langfuse\Tracing\Masker;
+use Lightit\Langfuse\Tracing\QueuedTraceContext;
 use Lightit\Langfuse\Tracing\Tracer;
 
 final class LangfuseServiceProvider extends ServiceProvider
@@ -46,6 +50,8 @@ final class LangfuseServiceProvider extends ServiceProvider
         // The tracer holds one request's observations; a queue worker's or Octane's long-lived
         // container would otherwise leak them into the next unit of work.
         $this->app->scoped(Tracer::class);
+
+        $this->app->singleton(Langfuse::class);
     }
 
     public function boot(): void
@@ -55,6 +61,7 @@ final class LangfuseServiceProvider extends ServiceProvider
         ], 'langfuse-config');
 
         $this->traceAgentInvocations();
+        $this->carryTracesIntoQueuedJobs();
     }
 
     /**
@@ -69,5 +76,12 @@ final class LangfuseServiceProvider extends ServiceProvider
         foreach (TraceAgentInvocations::subscribe() as $event => $method) {
             Event::listen($event, [TraceAgentInvocations::class, $method]);
         }
+    }
+
+    private function carryTracesIntoQueuedJobs(): void
+    {
+        $events = $this->app->make(Dispatcher::class);
+        $events->listen(ContextDehydrating::class, [QueuedTraceContext::class, 'dehydrating']);
+        $events->listen(ContextHydrated::class, [QueuedTraceContext::class, 'hydrated']);
     }
 }
