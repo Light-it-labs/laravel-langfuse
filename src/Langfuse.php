@@ -5,18 +5,23 @@ declare(strict_types=1);
 namespace Lightit\Langfuse;
 
 use Closure;
+use DateTimeInterface;
+use Generator;
 use Illuminate\Container\Container;
 use Illuminate\Support\Facades\Log;
-use Laravel\Ai\Responses\StreamableAgentResponse;
-use Laravel\Ai\Responses\StreamedAgentResponse;
 use Lightit\Langfuse\Otel\OtelIds;
 use Lightit\Langfuse\Otel\OtelTimestamp;
+use Lightit\Langfuse\Prompts\LinkablePrompt;
+use Lightit\Langfuse\Support\LangfuseProject;
 use Lightit\Langfuse\Tracing\Masker;
 use Lightit\Langfuse\Tracing\Observation;
 use Lightit\Langfuse\Tracing\ObservationLevel;
+use Lightit\Langfuse\Tracing\ObservationOptions;
 use Lightit\Langfuse\Tracing\ObservationType;
+use Lightit\Langfuse\Tracing\ObservedCall;
 use Lightit\Langfuse\Tracing\PropagatedAttributes;
 use Lightit\Langfuse\Tracing\Tracer;
+use RuntimeException;
 use Throwable;
 
 /**
@@ -29,19 +34,22 @@ use Throwable;
  */
 final readonly class Langfuse
 {
-
     /**
      * Python's `@observe`: runs the callback with a new observation current, so laravel/ai calls and
-     * nested observations inside it become its children. Returns the callback's value; a throw marks
-     * the observation ERROR and is rethrown unchanged. A returned stream keeps the observation open
-     * until the stream has been consumed.
+     * nested observations inside it become its children. Returns the callback's value, recorded as
+     * the output when content capture (or `captureOutput`) says so; a throw marks the observation
+     * ERROR and is rethrown unchanged. A returned generator or stream keeps the observation open
+     * until it has been consumed. An event can't be observed, so `as: 'event'` records a span.
      *
      * @template TReturn
      *
      * @param Closure(Observation): TReturn $callback
      * @param array<string, mixed> $metadata
+     * @param array<string, mixed>|null $modelParameters
+     * @param array<string, int>|null $usageDetails
+     * @param array<string, float>|null $costDetails
      *
-     * @return TReturn
+     * @return (TReturn is Generator ? Generator<mixed, mixed, mixed, mixed> : TReturn)
      */
     public function observe(
         string $name,
@@ -52,48 +60,108 @@ final readonly class Langfuse
         string|null $version = null,
         string|null $traceId = null,
         string|null $parentObservationId = null,
+        mixed $output = null,
+        ObservationLevel|string|null $level = null,
+        string|null $statusMessage = null,
+        DateTimeInterface|OtelTimestamp|null $completionStartTime = null,
+        string|null $model = null,
+        array|null $modelParameters = null,
+        array|null $usageDetails = null,
+        array|null $costDetails = null,
+        LinkablePrompt|null $prompt = null,
+        bool|null $captureOutput = null,
     ): mixed {
         $tracer = $this->tracer();
 
         $observation = $tracer->startObservation(
             name: $name,
-            as: $this->type($as),
+            as: ObservationOptions::type($as, allowEvent: false),
             traceId: $traceId,
             parentObservationId: $parentObservationId,
             input: $input,
             metadata: $metadata === [] ? null : $metadata,
             version: $version,
+            model: $model,
+            modelParameters: $modelParameters,
+            output: $output,
+            level: $level,
+            statusMessage: $statusMessage,
+            completionStartTime: $completionStartTime,
+            usageDetails: $usageDetails,
+            costDetails: $costDetails,
+            prompt: $prompt,
         );
 
-        try {
-            $result = $tracer->withActive($observation, static fn (): mixed => $callback($observation));
-        } catch (Throwable $exception) {
-            $observation->fail($exception);
-            $observation->end();
+        return ObservedCall::observe($tracer, $observation, $callback, $captureOutput);
+    }
 
-            throw $exception;
-        }
+    /**
+     * Python's `start_as_current_observation`, with the block as a closure: the observation is
+     * current while the callback runs and ends afterwards, unless `endOnExit` is false and the
+     * caller ends it. Unlike `observe`, the return value is never recorded.
+     *
+     * @template TReturn
+     *
+     * @param Closure(Observation): TReturn $callback
+     * @param array<string, mixed>|null $metadata
+     * @param array<string, mixed>|null $modelParameters
+     * @param array<string, int>|null $usageDetails
+     * @param array<string, float>|null $costDetails
+     *
+     * @return TReturn
+     */
+    public function startAsCurrentObservation(
+        string $name,
+        Closure $callback,
+        ObservationType|string $as = ObservationType::Span,
+        mixed $input = null,
+        mixed $output = null,
+        array|null $metadata = null,
+        string|null $version = null,
+        ObservationLevel|string|null $level = null,
+        string|null $statusMessage = null,
+        DateTimeInterface|OtelTimestamp|null $completionStartTime = null,
+        string|null $model = null,
+        array|null $modelParameters = null,
+        array|null $usageDetails = null,
+        array|null $costDetails = null,
+        LinkablePrompt|null $prompt = null,
+        string|null $traceId = null,
+        string|null $parentObservationId = null,
+        bool $endOnExit = true,
+    ): mixed {
+        $tracer = $this->tracer();
 
-        if ($result instanceof StreamableAgentResponse) {
-            $this->endAfterStream($tracer, $observation, $result);
+        $observation = $tracer->startObservation(
+            name: $name,
+            as: ObservationOptions::type($as, allowEvent: false),
+            traceId: $traceId,
+            parentObservationId: $parentObservationId,
+            input: $input,
+            metadata: $metadata === [] ? null : $metadata,
+            version: $version,
+            model: $model,
+            modelParameters: $modelParameters,
+            output: $output,
+            level: $level,
+            statusMessage: $statusMessage,
+            completionStartTime: $completionStartTime,
+            usageDetails: $usageDetails,
+            costDetails: $costDetails,
+            prompt: $prompt,
+        );
 
-            return $result;
-        }
-
-        if ($tracer->capturesContent()) {
-            $observation->update(output: $result);
-        }
-
-        $observation->end();
-
-        return $result;
+        return ObservedCall::asCurrent($tracer, $observation, $callback, $endOnExit);
     }
 
     /**
      * Python's `start_observation`: an observation that doesn't become current; the caller ends it.
+     * `promptName`/`promptVersion` predate `prompt` and link the same way.
      *
      * @param array<string, mixed> $metadata
      * @param array<string, mixed>|null $modelParameters
+     * @param array<string, int>|null $usageDetails
+     * @param array<string, float>|null $costDetails
      */
     public function startObservation(
         string $name,
@@ -107,10 +175,17 @@ final readonly class Langfuse
         array|null $modelParameters = null,
         string|null $promptName = null,
         int|null $promptVersion = null,
+        mixed $output = null,
+        ObservationLevel|string|null $level = null,
+        string|null $statusMessage = null,
+        DateTimeInterface|OtelTimestamp|null $completionStartTime = null,
+        array|null $usageDetails = null,
+        array|null $costDetails = null,
+        LinkablePrompt|null $prompt = null,
     ): Observation {
         return $this->tracer()->startObservation(
             name: $name,
-            as: $this->type($as),
+            as: ObservationOptions::type($as),
             traceId: $traceId,
             parentObservationId: $parentObservationId,
             input: $input,
@@ -120,31 +195,76 @@ final readonly class Langfuse
             modelParameters: $modelParameters,
             promptName: $promptName,
             promptVersion: $promptVersion,
+            output: $output,
+            level: $level,
+            statusMessage: $statusMessage,
+            completionStartTime: $completionStartTime,
+            usageDetails: $usageDetails,
+            costDetails: $costDetails,
+            prompt: $prompt,
+        );
+    }
+
+    /**
+     * Python's `create_event`: a point-in-time observation under the current one (or the given
+     * trace), started and ended at once.
+     *
+     * @param array<string, mixed>|null $metadata
+     */
+    public function createEvent(
+        string $name,
+        mixed $input = null,
+        mixed $output = null,
+        array|null $metadata = null,
+        string|null $version = null,
+        ObservationLevel|string|null $level = null,
+        string|null $statusMessage = null,
+        string|null $traceId = null,
+        string|null $parentObservationId = null,
+    ): Observation {
+        return $this->tracer()->event(
+            name: $name,
+            input: $input,
+            output: $output,
+            metadata: $metadata,
+            level: $level,
+            statusMessage: $statusMessage,
+            version: $version,
+            traceId: $traceId,
+            parentObservationId: $parentObservationId,
         );
     }
 
     /**
      * Python's `propagate_attributes`: stamps the attributes on the current observation and on every
      * observation started inside the callback, including queued jobs it dispatches. Nested calls
-     * merge metadata and union tags; invalid values are dropped with a warning.
+     * merge metadata and union tags; invalid values, of any type, are dropped with a warning. A
+     * prompt links the generations started inside, unless they link their own.
      *
      * @template TReturn
      *
      * @param Closure(): TReturn $callback
+     * @param string|null $userId
+     * @param string|null $sessionId
      * @param array<int, string> $tags
      * @param array<string, mixed> $metadata
+     * @param string|null $version
+     * @param string|null $traceName
+     * @param string|null $environment
+     * @param LinkablePrompt|array{name: string, version: int|string}|null $prompt
      *
      * @return TReturn
      */
     public function propagateAttributes(
         Closure $callback,
-        string|null $userId = null,
-        string|null $sessionId = null,
-        array $tags = [],
-        array $metadata = [],
-        string|null $version = null,
-        string|null $traceName = null,
-        string|null $environment = null,
+        mixed $userId = null,
+        mixed $sessionId = null,
+        mixed $tags = [],
+        mixed $metadata = [],
+        mixed $version = null,
+        mixed $traceName = null,
+        mixed $environment = null,
+        mixed $prompt = null,
     ): mixed {
         return $this->tracer()->propagate(
             PropagatedAttributes::make(
@@ -155,13 +275,91 @@ final readonly class Langfuse
                 version: $version,
                 traceName: $traceName,
                 environment: $environment,
+                prompt: $prompt,
             ),
             $callback,
         );
     }
 
     /**
-     * Python's `update_current_span` / `update_current_generation`; a no-op with nothing current.
+     * Python's `update_current_span`; a no-op with nothing current. The observation keeps its type.
+     *
+     * @param array<string, mixed>|null $metadata
+     */
+    public function updateCurrentSpan(
+        string|null $name = null,
+        mixed $input = null,
+        mixed $output = null,
+        array|null $metadata = null,
+        string|null $version = null,
+        ObservationLevel|string|null $level = null,
+        string|null $statusMessage = null,
+    ): void {
+        if (! $this->tracer()->isEnabled()) {
+            return;
+        }
+
+        $this->tracer()->current()?->update(
+            input: $input,
+            output: $output,
+            metadata: $metadata,
+            level: $level,
+            statusMessage: $statusMessage,
+            version: $version,
+            name: $name,
+        );
+    }
+
+    /**
+     * Python's `update_current_generation`; a no-op with nothing current. As in Python, the current
+     * observation becomes a generation, whatever type it was started as.
+     *
+     * @param array<string, mixed>|null $metadata
+     * @param array<string, mixed>|null $modelParameters
+     * @param array<string, int>|null $usageDetails
+     * @param array<string, float>|null $costDetails
+     */
+    public function updateCurrentGeneration(
+        string|null $name = null,
+        mixed $input = null,
+        mixed $output = null,
+        array|null $metadata = null,
+        string|null $version = null,
+        ObservationLevel|string|null $level = null,
+        string|null $statusMessage = null,
+        DateTimeInterface|OtelTimestamp|null $completionStartTime = null,
+        string|null $model = null,
+        array|null $modelParameters = null,
+        array|null $usageDetails = null,
+        array|null $costDetails = null,
+        LinkablePrompt|null $prompt = null,
+    ): void {
+        if (! $this->tracer()->isEnabled()) {
+            return;
+        }
+
+        $this->tracer()->current()?->retypeAsGeneration()->update(
+            input: $input,
+            output: $output,
+            metadata: $metadata,
+            level: $level,
+            statusMessage: $statusMessage,
+            version: $version,
+            model: $model,
+            modelParameters: $modelParameters,
+            usageDetails: $usageDetails,
+            completionStartTime: $completionStartTime,
+            costDetails: $costDetails,
+            name: $name,
+            prompt: $prompt,
+        );
+    }
+
+    /**
+     * Updates the current observation without changing its type; generation fields apply only to a
+     * generation-like one.
+     *
+     * @deprecated Use `updateCurrentSpan()` or `updateCurrentGeneration()`, Python's two methods.
      *
      * @param array<string, mixed>|null $metadata
      * @param array<string, mixed>|null $modelParameters
@@ -171,13 +369,13 @@ final readonly class Langfuse
         mixed $input = null,
         mixed $output = null,
         array|null $metadata = null,
-        ObservationLevel|null $level = null,
+        ObservationLevel|string|null $level = null,
         string|null $statusMessage = null,
         string|null $version = null,
         string|null $model = null,
         array|null $modelParameters = null,
         array|null $usageDetails = null,
-        OtelTimestamp|null $completionStartTime = null,
+        DateTimeInterface|OtelTimestamp|null $completionStartTime = null,
         string|null $promptName = null,
         int|null $promptVersion = null,
     ): void {
@@ -197,6 +395,9 @@ final readonly class Langfuse
         );
     }
 
+    /**
+     * Null when tracing is off or nothing is current, as in Python.
+     */
     public function currentTraceId(): string|null
     {
         return $this->tracer()->currentTraceId();
@@ -222,11 +423,68 @@ final readonly class Langfuse
     }
 
     /**
+     * Python's `get_trace_url`: the trace's page in the Langfuse UI, for the given trace or the
+     * current one. The project id comes from the public API once and is cached. Null without a
+     * trace, or when the lookup fails: unlike Python this logs instead of throwing, because it is
+     * called from app code (log lines, notifications) that tracing must never break.
+     */
+    public function getTraceUrl(string|null $traceId = null): string|null
+    {
+        $traceId = $traceId !== null && $traceId !== '' ? $traceId : $this->currentTraceId();
+
+        if ($traceId === null || ! LangfuseProject::hasKeys()) {
+            return null;
+        }
+
+        try {
+            $project = $this->project();
+            $projectId = $project->id();
+        } catch (Throwable $exception) {
+            Log::warning('Could not look up the Langfuse project for a trace URL.', ['reason' => $exception->getMessage()]);
+
+            return null;
+        }
+
+        return $projectId === null ? null : "{$project->baseUrl()}/project/{$projectId}/traces/{$traceId}";
+    }
+
+    /**
+     * Python's `auth_check`: whether the keys reach a Langfuse project. False when a key is missing;
+     * as in Python it throws when Langfuse rejects the keys or they have no project, since this is
+     * an explicit diagnostic. It blocks on the API, so keep it out of request paths.
+     *
+     * @throws RuntimeException
+     */
+    public function authCheck(): bool
+    {
+        if (! LangfuseProject::hasKeys()) {
+            Log::warning('Langfuse auth check failed: the public or secret key is missing.');
+
+            return false;
+        }
+
+        if ($this->project()->projects() === []) {
+            throw new RuntimeException('Auth check failed, no project found for the keys provided.');
+        }
+
+        return true;
+    }
+
+    /**
      * Sends every ended observation buffered so far. Open ones go out once they end.
      */
     public function flush(): void
     {
         $this->tracer()->flush();
+    }
+
+    /**
+     * Python's `shutdown`: flushes what has ended. Open observations are left alone, as in Python;
+     * the end of the request or job deals with them.
+     */
+    public function shutdown(): void
+    {
+        $this->flush();
     }
 
     /**
@@ -240,40 +498,9 @@ final readonly class Langfuse
         Container::getInstance()->make(Masker::class)->using($mask);
     }
 
-    /**
-     * A stream returned from the callback is consumed after it returns, so the observation ends
-     * when the stream does, and the stream's agent run finds it as its parent by invocation id.
-     */
-    private function endAfterStream(Tracer $tracer, Observation $observation, StreamableAgentResponse $response): void
+    private function project(): LangfuseProject
     {
-        $invocationId = $response->invocationId;
-
-        $tracer->reserveParent($invocationId, $observation);
-        $tracer->endWithStream($invocationId, $observation);
-
-        $response->then(static function (StreamedAgentResponse $streamed) use ($tracer, $observation, $invocationId): void {
-            if ($tracer->capturesContent()) {
-                $observation->update(output: $streamed->text);
-            }
-
-            $tracer->streamEnded($invocationId);
-            $observation->end();
-        });
-    }
-
-    private function type(ObservationType|string $as): ObservationType
-    {
-        if ($as instanceof ObservationType) {
-            return $as;
-        }
-
-        $type = ObservationType::tryFrom($as);
-
-        if ($type === null) {
-            Log::warning("Unknown Langfuse observation type [{$as}]; recorded as a span.");
-        }
-
-        return $type ?? ObservationType::Span;
+        return Container::getInstance()->make(LangfuseProject::class);
     }
 
     private function tracer(): Tracer

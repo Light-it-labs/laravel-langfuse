@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Lightit\Langfuse\Tracing;
 
 use Illuminate\Support\Facades\Log;
+use Lightit\Langfuse\Prompts\LinkablePrompt;
 use Lightit\Langfuse\Support\EventSerializer;
 
 /**
@@ -33,6 +34,8 @@ final readonly class PropagatedAttributes
         public string|null $version = null,
         public string|null $traceName = null,
         public string|null $environment = null,
+        public string|null $promptName = null,
+        public int|null $promptVersion = null,
     ) {
     }
 
@@ -42,29 +45,41 @@ final readonly class PropagatedAttributes
     }
 
     /**
+     * Every argument is checked at run time rather than by its type, because a wrong value from the
+     * app (a null tag, a numeric user id) must be dropped with a warning, as in Python, and never
+     * surface as a `TypeError`.
+     *
+     * @param string|null $userId
+     * @param string|null $sessionId
      * @param array<int, string> $tags
      * @param array<string, mixed> $metadata
+     * @param string|null $version
+     * @param string|null $traceName
+     * @param string|null $environment
+     * @param LinkablePrompt|array{name?: mixed, version?: mixed, isFallback?: mixed}|null $prompt
      */
     public static function make(
-        string|null $userId = null,
-        string|null $sessionId = null,
-        array $tags = [],
-        array $metadata = [],
-        string|null $version = null,
-        string|null $traceName = null,
-        string|null $environment = null,
+        mixed $userId = null,
+        mixed $sessionId = null,
+        mixed $tags = [],
+        mixed $metadata = [],
+        mixed $version = null,
+        mixed $traceName = null,
+        mixed $environment = null,
+        mixed $prompt = null,
     ): self {
+        [$promptName, $promptVersion] = self::prompt($prompt);
+
         return new self(
-            userId: self::asciiString('userId', $userId),
-            sessionId: self::asciiString('sessionId', $sessionId),
-            tags: array_values(array_filter(
-                array_unique($tags),
-                static fn (string $tag): bool => self::boundedString('tags', $tag) !== null,
-            )),
+            userId: self::boundedString('userId', $userId),
+            sessionId: self::boundedString('sessionId', $sessionId),
+            tags: self::tags($tags),
             metadata: self::metadata($metadata),
             version: self::boundedString('version', $version),
             traceName: self::boundedString('traceName', $traceName),
             environment: self::environment($environment),
+            promptName: $promptName,
+            promptVersion: $promptVersion,
         );
     }
 
@@ -82,6 +97,8 @@ final readonly class PropagatedAttributes
             version: $inner->version ?? $this->version,
             traceName: $inner->traceName ?? $this->traceName,
             environment: $inner->environment ?? $this->environment,
+            promptName: $inner->promptName === null ? $this->promptName : $inner->promptName,
+            promptVersion: $inner->promptName === null ? $this->promptVersion : $inner->promptVersion,
         );
     }
 
@@ -91,7 +108,7 @@ final readonly class PropagatedAttributes
     }
 
     /**
-     * @return array{userId: string|null, sessionId: string|null, tags: list<string>, metadata: array<string, mixed>, version: string|null, traceName: string|null, environment: string|null}
+     * @return array{userId: string|null, sessionId: string|null, tags: list<string>, metadata: array<string, mixed>, version: string|null, traceName: string|null, environment: string|null, promptName: string|null, promptVersion: int|null}
      */
     public function toArray(): array
     {
@@ -103,6 +120,8 @@ final readonly class PropagatedAttributes
             'version' => $this->version,
             'traceName' => $this->traceName,
             'environment' => $this->environment,
+            'promptName' => $this->promptName,
+            'promptVersion' => $this->promptVersion,
         ];
     }
 
@@ -123,6 +142,7 @@ final readonly class PropagatedAttributes
             version: $string('version'),
             traceName: $string('traceName'),
             environment: $string('environment'),
+            prompt: isset($values['promptName']) ? ['name' => $values['promptName'], 'version' => $values['promptVersion'] ?? null] : null,
         );
     }
 
@@ -132,10 +152,14 @@ final readonly class PropagatedAttributes
             && preg_match(self::ENVIRONMENT_PATTERN, $environment) === 1;
     }
 
-    private static function boundedString(string $attribute, string|null $value): string|null
+    private static function boundedString(string $attribute, mixed $value): string|null
     {
         if ($value === null) {
             return null;
+        }
+
+        if (! is_string($value)) {
+            return self::drop($attribute, 'it is not a string');
         }
 
         if (mb_strlen($value) > self::MAX_LENGTH) {
@@ -145,18 +169,88 @@ final readonly class PropagatedAttributes
         return $value;
     }
 
-    private static function asciiString(string $attribute, string|null $value): string|null
+    /**
+     * Each tag is checked alone, so one bad tag doesn't cost the others.
+     *
+     * @return list<string>
+     */
+    private static function tags(mixed $tags): array
     {
-        if ($value !== null && ! mb_check_encoding($value, 'ASCII')) {
-            return self::drop($attribute, 'it is not US-ASCII');
+        if (! is_array($tags)) {
+            self::drop('tags', 'it is not a list');
+
+            return [];
         }
 
-        return self::boundedString($attribute, $value);
+        $kept = [];
+
+        foreach ($tags as $tag) {
+            $tag = $tag === null ? self::drop('tags', 'it is not a string') : self::boundedString('tags', $tag);
+
+            if ($tag !== null && ! in_array($tag, $kept, true)) {
+                $kept[] = $tag;
+            }
+        }
+
+        return $kept;
     }
 
-    private static function environment(string|null $environment): string|null
+    /**
+     * Python's `_extract_propagated_prompt`: a fallback is never linked, there being no Langfuse
+     * version to point at, and a digit-string version counts as the integer.
+     *
+     * @return array{0: string|null, 1: int|null}
+     */
+    private static function prompt(mixed $prompt): array
     {
-        if ($environment === null || self::isValidEnvironment($environment)) {
+        if ($prompt === null) {
+            return [null, null];
+        }
+
+        if ($prompt instanceof LinkablePrompt) {
+            [$name, $version, $fallback] = [$prompt->name(), $prompt->version(), $prompt->isFallback()];
+        } elseif (is_array($prompt)) {
+            [$name, $version, $fallback] = [$prompt['name'] ?? null, $prompt['version'] ?? null, (bool) ($prompt['isFallback'] ?? false)];
+        } else {
+            self::drop('prompt', 'it is not a Langfuse prompt');
+
+            return [null, null];
+        }
+
+        if ($fallback) {
+            return [null, null];
+        }
+
+        if (! is_string($name) || $name === '') {
+            self::drop('prompt', 'it has no name');
+
+            return [null, null];
+        }
+
+        if (is_string($version) && ctype_digit($version)) {
+            $version = (int) $version;
+        }
+
+        if (! is_int($version)) {
+            self::drop('prompt', 'it has no integer version');
+
+            return [null, null];
+        }
+
+        return [$name, $version];
+    }
+
+    private static function environment(mixed $environment): string|null
+    {
+        if ($environment === null) {
+            return null;
+        }
+
+        if (! is_string($environment)) {
+            return self::drop('environment', 'it is not a string');
+        }
+
+        if (self::isValidEnvironment($environment)) {
             return $environment;
         }
 
@@ -166,12 +260,16 @@ final readonly class PropagatedAttributes
     /**
      * Each value travels JSON-encoded, so the limit applies to the encoded form, as in Python.
      *
-     * @param array<string, mixed> $metadata
-     *
      * @return array<string, mixed>
      */
-    private static function metadata(array $metadata): array
+    private static function metadata(mixed $metadata): array
     {
+        if (! is_array($metadata)) {
+            self::drop('metadata', 'it is not a key-value map');
+
+            return [];
+        }
+
         $kept = [];
 
         foreach ($metadata as $key => $value) {
@@ -185,7 +283,7 @@ final readonly class PropagatedAttributes
                 continue;
             }
 
-            $kept[$key] = $value;
+            $kept[(string) $key] = $value;
         }
 
         return $kept;

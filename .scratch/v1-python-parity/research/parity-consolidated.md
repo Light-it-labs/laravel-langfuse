@@ -71,6 +71,13 @@ The rule: match Python exactly, except where PHP or Laravel makes it impossible.
   - `LANGFUSE_OTEL_TRACES_EXPORT_PATH` is joined to the host with one slash; Python's f-string doubles a leading slash.
   - An empty `LANGFUSE_HOST` falls back to Langfuse Cloud; Python would use the empty string and fail every request.
   - Serializer: a plain object is its public properties (Python's `vars()` includes private ones), and an empty PHP array is `[]` where Python's empty dict is `{}`. A zero-offset `DateTime` is `Z` only in a UTC-named zone.
+- **Public API and observe (session B, gaps 1, 14-18, 20 observe parts, 22 `prompt:`):**
+  - `getTraceUrl()` logs and returns null when the project lookup fails; Python raises. It is called from app code paths that tracing must not break. `authCheck()` raises as Python does.
+  - A generator returned from `observe` that is never iterated ends at the end of the request or job with WARNING (E6). PHP runs no code when an unstarted generator is destroyed. A generator abandoned mid-way ends at once with its partial output, as Python's does.
+  - A Symfony `StreamedResponse` has no body iterator, so its captured output is what its callback writes, read through an output buffer.
+  - The exception class in a `startAsCurrentObservation` status message is PHP's (`RuntimeException: …` where Python writes `RuntimeError: …`). Both read back as level ERROR.
+  - `updateCurrentObservation` stays as a deprecated alias next to `updateCurrentSpan`/`updateCurrentGeneration`. `startObservation` also keeps `promptName`/`promptVersion` next to `prompt`, for the agent listener.
+  - Wrongly typed propagated values (`userId: 12345`, a `null` tag) are now dropped with a warning, as in Python. This replaces observe D10's coercion difference.
 
 ## Decisions taken by the user (2026-10-16)
 
