@@ -204,7 +204,9 @@ it('runs a wrapped closure and returns its value, rethrowing its exception uncha
         fn () => Langfuse::propagateAttributes(
             fn () => Langfuse::observe('wrapper', fn () => ['answer' => 42], input: ['ticket' => 'T-42'], metadata: ['bad' => NAN]),
             userId: str_repeat('x', 500),
+            tags: ['ok', null, 5, ['nested']],
             metadata: ['resource' => fopen('php://memory', 'r')],
+            prompt: 'not a prompt',
         ),
         fn () => null,
     );
@@ -213,6 +215,28 @@ it('runs a wrapped closure and returns its value, rethrowing its exception uncha
 
     $exception = new RuntimeException('The closure failed.');
     expect(fn () => Langfuse::observe('wrapper', fn () => throw $exception))->toThrow($exception);
+});
+
+it('returns a wrapped generator\'s items and streamed body unchanged', function (): void {
+    [$untraced, $broken] = untracedAndBroken(
+        function (): array {
+            $items = iterator_to_array(Langfuse::observe('generator', function (): \Generator {
+                yield 'a';
+                yield 'b';
+            }));
+
+            $response = Langfuse::observe('download', fn () => new \Symfony\Component\HttpFoundation\StreamedResponse(function (): void {
+                echo 'body';
+            }));
+            ob_start();
+            $response->sendContent();
+
+            return [$items, ob_get_clean()];
+        },
+        fn () => null,
+    );
+
+    expect($broken)->toBe($untraced)->toBe([['a', 'b'], 'body']);
 });
 
 it('ignores a garbage trace context carried into a queued job', function (): void {

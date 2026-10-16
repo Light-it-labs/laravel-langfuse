@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Lightit\Langfuse\Tracing;
 
 use Closure;
+use DateTimeInterface;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Log;
@@ -12,6 +13,7 @@ use Lightit\Langfuse\Export\Exporter;
 use Lightit\Langfuse\Otel\OtelIds;
 use Lightit\Langfuse\Otel\OtelSpan;
 use Lightit\Langfuse\Otel\OtelTimestamp;
+use Lightit\Langfuse\Prompts\LinkablePrompt;
 use Lightit\Langfuse\Support\Settings;
 use Throwable;
 
@@ -103,6 +105,8 @@ final class Tracer
      *
      * @param array<string, mixed>|null $metadata
      * @param array<string, mixed>|null $modelParameters
+     * @param array<string, int>|null $usageDetails
+     * @param array<string, float>|null $costDetails
      */
     public function startObservation(
         string $name,
@@ -118,6 +122,13 @@ final class Tracer
         string|null $promptName = null,
         int|null $promptVersion = null,
         OtelTimestamp|null $startTime = null,
+        mixed $output = null,
+        ObservationLevel|string|null $level = null,
+        string|null $statusMessage = null,
+        DateTimeInterface|OtelTimestamp|null $completionStartTime = null,
+        array|null $usageDetails = null,
+        array|null $costDetails = null,
+        LinkablePrompt|null $prompt = null,
     ): Observation {
         try {
             [$traceId, $parentId] = $this->placement($parent, $traceId, $parentObservationId);
@@ -146,6 +157,13 @@ final class Tracer
                     modelParameters: $modelParameters,
                     promptName: $promptName,
                     promptVersion: $promptVersion,
+                    output: $output,
+                    level: $level,
+                    statusMessage: $statusMessage,
+                    completionStartTime: $completionStartTime,
+                    usageDetails: $usageDetails,
+                    costDetails: $costDetails,
+                    prompt: $prompt,
                 );
             }
 
@@ -167,11 +185,26 @@ final class Tracer
         mixed $input = null,
         mixed $output = null,
         array|null $metadata = null,
-        ObservationLevel|null $level = null,
+        ObservationLevel|string|null $level = null,
         string|null $statusMessage = null,
+        string|null $version = null,
+        Observation|null $parent = null,
+        string|null $traceId = null,
+        string|null $parentObservationId = null,
     ): Observation {
-        $event = $this->startObservation($name, ObservationType::Event, input: $input, metadata: $metadata);
-        $event->update(output: $output, level: $level, statusMessage: $statusMessage);
+        $event = $this->startObservation(
+            $name,
+            ObservationType::Event,
+            parent: $parent,
+            traceId: $traceId,
+            parentObservationId: $parentObservationId,
+            input: $input,
+            metadata: $metadata,
+            version: $version,
+            output: $output,
+            level: $level,
+            statusMessage: $statusMessage,
+        );
         $event->end($event->startTime);
 
         return $event;
@@ -182,14 +215,18 @@ final class Tracer
         return $this->stack === [] ? null : $this->stack[array_key_last($this->stack)];
     }
 
+    /**
+     * Null when tracing is off, as Python's no-op client has no ids to give; a sampled-out trace
+     * still has real ones.
+     */
     public function currentTraceId(): string|null
     {
-        return $this->current()?->traceId;
+        return $this->isEnabled() ? $this->current()?->traceId : null;
     }
 
     public function currentObservationId(): string|null
     {
-        return $this->current()?->id;
+        return $this->isEnabled() ? $this->current()?->id : null;
     }
 
     /**
@@ -227,6 +264,29 @@ final class Tracer
             return $callback();
         } finally {
             $this->deactivate($observation);
+        }
+    }
+
+    /**
+     * Resumes work handed back earlier (a generator, a streamed body) in the context it was handed
+     * back in, as Python runs each step in a copied context: under the observation, with the
+     * propagated attributes in force at that time.
+     *
+     * @template TReturn
+     *
+     * @param Closure(): TReturn $callback
+     *
+     * @return TReturn
+     */
+    public function resume(Observation $observation, PropagatedAttributes $propagation, Closure $callback): mixed
+    {
+        $previous = $this->propagation;
+        $this->propagation = $propagation;
+
+        try {
+            return $this->withActive($observation, $callback);
+        } finally {
+            $this->propagation = $previous;
         }
     }
 

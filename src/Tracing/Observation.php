@@ -4,7 +4,11 @@ declare(strict_types=1);
 
 namespace Lightit\Langfuse\Tracing;
 
+use Closure;
+use DateTimeInterface;
+use Generator;
 use Lightit\Langfuse\Otel\OtelTimestamp;
+use Lightit\Langfuse\Prompts\LinkablePrompt;
 
 /**
  * One Langfuse observation: an OpenTelemetry span with Langfuse semantics. It is recorded only when
@@ -63,24 +67,31 @@ final class Observation
 
     public private(set) PropagatedAttributes $propagated;
 
+    /**
+     * Whether the prompt link was given for this observation, which beats a propagated one.
+     */
+    private bool $explicitPrompt = false;
+
     public function __construct(
         private readonly Tracer $tracer,
         public readonly string $id,
         public readonly string $traceId,
         public readonly string|null $parentId,
-        public readonly string $name,
-        public readonly ObservationType $type,
+        public private(set) string $name,
+        public private(set) ObservationType $type,
         public readonly bool $recording,
         public readonly OtelTimestamp $startTime,
         PropagatedAttributes $propagated,
     ) {
         $this->propagated = $propagated;
+        $this->linkPropagatedPrompt();
     }
 
     /**
      * Sets the given fields; a null argument leaves the field as it was. Metadata merges per key and
-     * a null value never erases an earlier one. Generation fields are ignored on types Langfuse
-     * doesn't price.
+     * a null value, even one the mask returns, never erases an earlier one. A non-empty name renames
+     * the observation. Generation fields are ignored on types Langfuse doesn't price, and a fallback
+     * prompt is never linked.
      *
      * @param array<string, mixed>|null $metadata
      * @param array<string, mixed>|null $modelParameters
@@ -91,22 +102,28 @@ final class Observation
         mixed $input = null,
         mixed $output = null,
         array|null $metadata = null,
-        ObservationLevel|null $level = null,
+        ObservationLevel|string|null $level = null,
         string|null $statusMessage = null,
         string|null $version = null,
         string|null $model = null,
         array|null $modelParameters = null,
         array|null $usageDetails = null,
-        OtelTimestamp|null $completionStartTime = null,
+        DateTimeInterface|OtelTimestamp|null $completionStartTime = null,
         string|null $promptName = null,
         int|null $promptVersion = null,
         array|null $costDetails = null,
+        string|null $name = null,
+        LinkablePrompt|null $prompt = null,
     ): self {
         if (! $this->recording || $this->endTime !== null) {
             return $this;
         }
 
         $masker = $this->tracer->masker();
+
+        if ($name !== null && $name !== '') {
+            $this->name = $name;
+        }
 
         if ($input !== null) {
             $this->input = $masker->apply($input);
@@ -117,11 +134,11 @@ final class Observation
         }
 
         if ($metadata !== null) {
-            $metadata = array_filter($metadata, static fn (mixed $value): bool => $value !== null);
-            $this->metadata = [...$this->metadata, ...$masker->applyToMetadata($metadata)];
+            $masked = array_filter($masker->applyToMetadata($metadata), static fn (mixed $value): bool => $value !== null);
+            $this->metadata = [...$this->metadata, ...$masked];
         }
 
-        $this->level = $level ?? $this->level;
+        $this->level = ObservationOptions::level($level) ?? $this->level;
         $this->statusMessage = $statusMessage ?? $this->statusMessage;
         $this->version = $version ?? $this->version;
 
@@ -130,9 +147,17 @@ final class Observation
             $this->modelParameters = $modelParameters ?? $this->modelParameters;
             $this->usageDetails = $usageDetails ?? $this->usageDetails;
             $this->costDetails = $costDetails ?? $this->costDetails;
-            $this->completionStartTime = $completionStartTime ?? $this->completionStartTime;
-            $this->promptName = $promptName ?? $this->promptName;
-            $this->promptVersion = $promptVersion ?? $this->promptVersion;
+            $this->completionStartTime = ObservationOptions::timestamp($completionStartTime) ?? $this->completionStartTime;
+
+            if ($prompt !== null && ! $prompt->isFallback()) {
+                [$promptName, $promptVersion] = [$prompt->name(), $prompt->version()];
+            }
+
+            if ($promptName !== null || $promptVersion !== null) {
+                $this->explicitPrompt = true;
+                $this->promptName = $promptName ?? $this->promptName;
+                $this->promptVersion = $promptVersion ?? $this->promptVersion;
+            }
         }
 
         return $this;
@@ -140,14 +165,35 @@ final class Observation
 
     /**
      * Marks this observation with an ERROR level and the exception's message, as the Python SDK
-     * does when a wrapped call or an integration fails.
+     * does when a wrapped call or an integration fails. An exception without a message records its
+     * class name instead, as Python's `str(e) or type(e).__name__`.
      */
     public function fail(\Throwable|string $error): self
     {
+        if (is_string($error)) {
+            return $this->update(level: ObservationLevel::Error, statusMessage: $error);
+        }
+
+        $message = $error->getMessage();
+
         return $this->update(
             level: ObservationLevel::Error,
-            statusMessage: is_string($error) ? $error : $error->getMessage(),
+            statusMessage: $message !== '' ? $message : (new \ReflectionClass($error))->getShortName(),
         );
+    }
+
+    /**
+     * @internal Python's `update_current_generation` wraps whatever is current as a generation,
+     * which re-stamps its type.
+     */
+    public function retypeAsGeneration(): self
+    {
+        if ($this->recording && $this->endTime === null && $this->type !== ObservationType::Generation) {
+            $this->type = ObservationType::Generation;
+            $this->linkPropagatedPrompt();
+        }
+
+        return $this;
     }
 
     /**
@@ -158,6 +204,13 @@ final class Observation
     {
         if ($this->recording && $this->endTime === null) {
             $this->propagated = $this->propagated->merge($attributes);
+
+            // Python writes a propagated prompt onto the current span on entry, over its own.
+            if ($attributes->promptName !== null) {
+                $this->explicitPrompt = false;
+            }
+
+            $this->linkPropagatedPrompt();
         }
 
         return $this;
@@ -173,32 +226,194 @@ final class Observation
     }
 
     /**
+     * Python's `start_observation` on an observation: a child of this one that doesn't become
+     * current; the caller ends it. An event comes back already ended, as it is a point in time.
+     *
      * @param array<string, mixed>|null $metadata
+     * @param array<string, mixed>|null $modelParameters
+     * @param array<string, int>|null $usageDetails
+     * @param array<string, float>|null $costDetails
      */
     public function startObservation(
         string $name,
-        ObservationType $as = ObservationType::Span,
+        ObservationType|string $as = ObservationType::Span,
         mixed $input = null,
         array|null $metadata = null,
         string|null $version = null,
+        mixed $output = null,
+        ObservationLevel|string|null $level = null,
+        string|null $statusMessage = null,
+        DateTimeInterface|OtelTimestamp|null $completionStartTime = null,
+        string|null $model = null,
+        array|null $modelParameters = null,
+        array|null $usageDetails = null,
+        array|null $costDetails = null,
+        LinkablePrompt|null $prompt = null,
     ): self {
+        $type = ObservationOptions::type($as);
+
+        if ($type === ObservationType::Event) {
+            return $this->createEvent($name, $input, $output, $metadata, $version, $level, $statusMessage);
+        }
+
         return $this->tracer->startObservation(
             name: $name,
-            as: $as,
+            as: $type,
             parent: $this,
             input: $input,
             metadata: $metadata,
             version: $version,
+            model: $model,
+            modelParameters: $modelParameters,
+            output: $output,
+            level: $level,
+            statusMessage: $statusMessage,
+            completionStartTime: $completionStartTime,
+            usageDetails: $usageDetails,
+            costDetails: $costDetails,
+            prompt: $prompt,
+        );
+    }
+
+    /**
+     * Python's `start_as_current_observation` on an observation: runs the callback with a child of
+     * this one current, ending it afterwards unless `endOnExit` is false.
+     *
+     * @template TReturn
+     *
+     * @param Closure(Observation): TReturn $callback
+     * @param array<string, mixed>|null $metadata
+     * @param array<string, mixed>|null $modelParameters
+     * @param array<string, int>|null $usageDetails
+     * @param array<string, float>|null $costDetails
+     *
+     * @return TReturn
+     */
+    public function startAsCurrentObservation(
+        string $name,
+        Closure $callback,
+        ObservationType|string $as = ObservationType::Span,
+        mixed $input = null,
+        array|null $metadata = null,
+        string|null $version = null,
+        mixed $output = null,
+        ObservationLevel|string|null $level = null,
+        string|null $statusMessage = null,
+        DateTimeInterface|OtelTimestamp|null $completionStartTime = null,
+        string|null $model = null,
+        array|null $modelParameters = null,
+        array|null $usageDetails = null,
+        array|null $costDetails = null,
+        LinkablePrompt|null $prompt = null,
+        bool $endOnExit = true,
+    ): mixed {
+        $child = $this->tracer->startObservation(
+            name: $name,
+            as: ObservationOptions::type($as, allowEvent: false),
+            parent: $this,
+            input: $input,
+            metadata: $metadata,
+            version: $version,
+            model: $model,
+            modelParameters: $modelParameters,
+            output: $output,
+            level: $level,
+            statusMessage: $statusMessage,
+            completionStartTime: $completionStartTime,
+            usageDetails: $usageDetails,
+            costDetails: $costDetails,
+            prompt: $prompt,
+        );
+
+        return ObservedCall::asCurrent($this->tracer, $child, $callback, $endOnExit);
+    }
+
+    /**
+     * Python's `@observe` for a child of this observation: as the facade's `observe`, nested here
+     * whatever is current.
+     *
+     * @template TReturn
+     *
+     * @param Closure(Observation): TReturn $callback
+     * @param array<string, mixed>|null $metadata
+     * @param array<string, mixed>|null $modelParameters
+     * @param array<string, int>|null $usageDetails
+     * @param array<string, float>|null $costDetails
+     *
+     * @return (TReturn is Generator ? Generator<mixed, mixed, mixed, mixed> : TReturn)
+     */
+    public function observe(
+        string $name,
+        Closure $callback,
+        ObservationType|string $as = ObservationType::Span,
+        mixed $input = null,
+        array|null $metadata = null,
+        string|null $version = null,
+        mixed $output = null,
+        ObservationLevel|string|null $level = null,
+        string|null $statusMessage = null,
+        DateTimeInterface|OtelTimestamp|null $completionStartTime = null,
+        string|null $model = null,
+        array|null $modelParameters = null,
+        array|null $usageDetails = null,
+        array|null $costDetails = null,
+        LinkablePrompt|null $prompt = null,
+        bool|null $captureOutput = null,
+    ): mixed {
+        $child = $this->tracer->startObservation(
+            name: $name,
+            as: ObservationOptions::type($as, allowEvent: false),
+            parent: $this,
+            input: $input,
+            metadata: $metadata,
+            version: $version,
+            model: $model,
+            modelParameters: $modelParameters,
+            output: $output,
+            level: $level,
+            statusMessage: $statusMessage,
+            completionStartTime: $completionStartTime,
+            usageDetails: $usageDetails,
+            costDetails: $costDetails,
+            prompt: $prompt,
+        );
+
+        return ObservedCall::observe($this->tracer, $child, $callback, $captureOutput);
+    }
+
+    /**
+     * Python's `create_event` on an observation: a child of this one that starts and ends at once.
+     *
+     * @param array<string, mixed>|null $metadata
+     */
+    public function createEvent(
+        string $name,
+        mixed $input = null,
+        mixed $output = null,
+        array|null $metadata = null,
+        string|null $version = null,
+        ObservationLevel|string|null $level = null,
+        string|null $statusMessage = null,
+    ): self {
+        return $this->tracer->event(
+            name: $name,
+            input: $input,
+            output: $output,
+            metadata: $metadata,
+            level: $level,
+            statusMessage: $statusMessage,
+            version: $version,
+            parent: $this,
         );
     }
 
     /**
      * Ends the observation and hands it to the export buffer. Ending twice is a no-op.
      */
-    public function end(OtelTimestamp|null $at = null): void
+    public function end(OtelTimestamp|null $at = null): self
     {
         if ($this->endTime !== null) {
-            return;
+            return $this;
         }
 
         $at ??= OtelTimestamp::now();
@@ -207,6 +422,8 @@ final class Observation
         // faster observation could otherwise end before it began.
         $this->endTime = $at->isBefore($this->startTime) ? $this->startTime : $at;
         $this->tracer->ended($this);
+
+        return $this;
     }
 
     /**
@@ -223,5 +440,19 @@ final class Observation
     public function isEnded(): bool
     {
         return $this->endTime !== null;
+    }
+
+    /**
+     * Python's span processor copies a propagated prompt onto each observation started in scope,
+     * unless the observation was given its own.
+     */
+    private function linkPropagatedPrompt(): void
+    {
+        if ($this->explicitPrompt || ! $this->type->isGenerationLike() || $this->propagated->promptName === null) {
+            return;
+        }
+
+        $this->promptName = $this->propagated->promptName;
+        $this->promptVersion = $this->propagated->promptVersion;
     }
 }

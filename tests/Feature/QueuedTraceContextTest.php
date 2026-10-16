@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\Facade;
 use Lightit\Langfuse\Export\Exporter;
 use Lightit\Langfuse\Facades\Langfuse;
+use Lightit\Langfuse\Tests\Support\FakePrompt;
 use Lightit\Langfuse\Tests\Support\InMemoryExporter;
 use Lightit\Langfuse\Tests\Support\ObservedJob;
 use Lightit\Langfuse\Tracing\Observation;
@@ -57,6 +58,25 @@ it('nests a job dispatched inside an observation under it, with the propagated a
         ->and($work['attributes']['user.id'])->toBe('user-1')
         ->and($work['attributes']['langfuse.trace.tags'])->toBe(['queued'])
         ->and($work['attributes']['langfuse.trace.metadata.tenant'])->toBe('"acme"');
+});
+
+it('carries a propagated prompt into the job, linking the generations it starts', function (): void {
+    $payload = Langfuse::propagateAttributes(
+        fn () => Langfuse::observe('dispatch', fn (): array|null => Context::dehydrate()),
+        prompt: new FakePrompt('support/instructions', 3),
+    );
+
+    Langfuse::flush();
+    app()->forgetScopedInstances();
+    Facade::clearResolvedInstances();
+    Context::hydrate($payload);
+    Langfuse::startObservation('queued-generation', as: 'generation')->end();
+    Langfuse::flush();
+
+    expect($this->exporter->span('queued-generation')['attributes'])->toMatchArray([
+        'langfuse.observation.prompt.name' => 'support/instructions',
+        'langfuse.observation.prompt.version' => 3,
+    ]);
 });
 
 it('lets a job dispatched with nothing open start its own trace, still carrying the attributes', function (): void {
