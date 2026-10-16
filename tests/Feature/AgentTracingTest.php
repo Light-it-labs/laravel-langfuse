@@ -85,6 +85,14 @@ function lookupThenAnswer(): array
     ];
 }
 
+/**
+ * @return array<string, int>
+ */
+function usageOfTheAnswer(): array
+{
+    return ['input' => 812, 'input_cached_tokens' => 200, 'output' => 64, 'output_reasoning_tokens' => 0, 'total' => 1076];
+}
+
 beforeEach(function (): void {
     Config::set('langfuse.public_key', 'pk-lf-test');
     Config::set('langfuse.secret_key', 'sk-lf-test');
@@ -115,7 +123,7 @@ describe('prompt()', function (): void {
                 'agent' => SummarizerAgent::class,
                 'invocation_id' => $response->invocationId,
             ])
-            ->and($generation['name'])->toBe('SummarizerAgent')
+            ->and($generation['name'])->toBe('OpenAI-generation')
             ->and($generation['parentSpanId'])->toBe($agent['spanId'])
             ->and($generation['traceId'])->toBe($agent['traceId'])
             ->and($generation['attributes'][A::OBSERVATION_MODEL_NAME])->toBe('gpt-5-mini')
@@ -124,13 +132,14 @@ describe('prompt()', function (): void {
                 ['role' => 'system', 'content' => 'Summarize in one line.'],
                 ['role' => 'user', 'content' => 'Left depot 08:10. Gate code required.'],
             ])
-            ->and(jsonAttribute($generation, A::OBSERVATION_USAGE_DETAILS))->toBe(['input' => 96, 'output' => 22])
-            ->and(metadataOf($generation))->toBe([
-                'step' => 0,
-                'provider' => 'openai',
-                'invocation_id' => $response->invocationId,
-                'finish_reason' => 'stop',
-            ]);
+            ->and(jsonAttribute($generation, A::OBSERVATION_USAGE_DETAILS))->toBe([
+                'input' => 96,
+                'input_cached_tokens' => 0,
+                'output' => 22,
+                'output_reasoning_tokens' => 0,
+                'total' => 118,
+            ])
+            ->and(metadataOf($generation))->toBe([]);
     });
 
     it('opens a separate trace for each independent call', function (): void {
@@ -197,12 +206,9 @@ describe('the tool loop', function (): void {
             ->and(jsonAttribute($tool, A::OBSERVATION_INPUT))->toBe(['order' => 'A-1001'])
             ->and(jsonAttribute($tool, A::OBSERVATION_OUTPUT))->toBe(['order' => 'A-1001', 'status' => 'in transit'])
             ->and(array_column($generations, 'parentSpanId'))->each->toBe($agent['spanId'])
-            ->and(array_map(fn (array $g): int => metadataOf($g)['step'], $generations))->toBe([0, 1])
-            ->and(metadataOf($generations[0])['finish_reason'])->toBe('tool_calls')
             ->and(jsonAttribute($generations[0], A::OBSERVATION_OUTPUT))->toBe([
                 'role' => 'assistant',
-                'content' => '',
-                'tool_calls' => [['id' => 'call-1', 'name' => 'LookupOrder', 'arguments' => ['order' => 'A-1001']]],
+                'tool_calls' => [['id' => 'call-1', 'type' => 'function', 'function' => ['name' => 'LookupOrder', 'arguments' => '{"order":"A-1001"}']]],
             ])
             ->and(jsonAttribute($generations[1], A::OBSERVATION_INPUT))->toBe([
                 ['role' => 'system', 'content' => 'You are a support agent for an online store.'],
@@ -210,9 +216,15 @@ describe('the tool loop', function (): void {
                 ['role' => 'assistant', 'content' => '', 'tool_calls' => [['id' => 'call-1', 'name' => 'LookupOrder', 'arguments' => ['order' => 'A-1001']]]],
                 ['role' => 'tool', 'tool_call_id' => 'call-1', 'name' => 'LookupOrder', 'content' => '{"order":"A-1001","status":"in transit"}'],
             ])
-            ->and(jsonAttribute($generations[1], A::OBSERVATION_USAGE_DETAILS))->toBe(['input' => 812, 'input_cache_read' => 200, 'output' => 64])
+            ->and(jsonAttribute($generations[1], A::OBSERVATION_USAGE_DETAILS))->toBe(usageOfTheAnswer())
             ->and($generations[1]['attributes'][A::OBSERVATION_MODEL_NAME])->toBe('gpt-5-2025-08-07')
-            ->and(jsonAttribute($generations[0], A::OBSERVATION_MODEL_PARAMETERS))->toMatchArray(['max_tokens' => 1024, 'temperature' => 0.2]);
+            ->and(jsonAttribute($generations[0], A::OBSERVATION_MODEL_PARAMETERS))->toBe([
+                'temperature' => 0.2,
+                'top_p' => 1,
+                'frequency_penalty' => 0,
+                'presence_penalty' => 0,
+                'max_output_tokens' => 1024,
+            ]);
 
         expect($tool['startTimeUnixNano'] >= $generations[0]['endTimeUnixNano'])->toBeTrue()
             ->and($generations[1]['startTimeUnixNano'] >= $tool['endTimeUnixNano'])->toBeTrue();
@@ -285,10 +297,13 @@ describe('failover', function (): void {
             ->and($failed['attributes'][A::OBSERVATION_LEVEL])->toBe('ERROR')
             ->and($failed['attributes'][A::OBSERVATION_STATUS_MESSAGE])->toBe('Application rate limited by AI provider [openai].')
             ->and($failed['attributes'][A::OBSERVATION_MODEL_NAME])->toBe('gpt-5')
-            ->and(metadataOf($failed))->toMatchArray(['provider' => 'openai', 'failed_over' => true])
+            ->and($failed['name'])->toBe('OpenAI-generation')
+            ->and(metadataOf($failed))->toBe(['failed_over' => true])
+            ->and(jsonAttribute($failed, A::OBSERVATION_COST_DETAILS))->toEqual(['input' => 0, 'output' => 0, 'total' => 0])
+            ->and($succeeded['name'])->toBe('Anthropic-generation')
             ->and($succeeded['attributes'])->not->toHaveKey(A::OBSERVATION_LEVEL)
-            ->and(metadataOf($succeeded))->toMatchArray(['provider' => 'anthropic'])
-            ->and(metadataOf($succeeded))->not->toHaveKey('failed_over');
+            ->and($succeeded['attributes'])->not->toHaveKey(A::OBSERVATION_COST_DETAILS)
+            ->and(metadataOf($succeeded))->toBe([]);
     });
 
     it('marks the agent as ERROR when every provider fails', function (): void {
@@ -326,7 +341,7 @@ describe('streams', function (): void {
         expect(ofType($spans, 'generation'))->toHaveCount(2)
             ->and(ofType($spans, 'tool'))->toHaveCount(1)
             ->and($agent['attributes'][A::OBSERVATION_OUTPUT])->toBe('Order A-1001 is in transit.')
-            ->and(jsonAttribute(ofType($spans, 'generation')[1], A::OBSERVATION_USAGE_DETAILS))->toBe(['input' => 812, 'input_cache_read' => 200, 'output' => 64])
+            ->and(jsonAttribute(ofType($spans, 'generation')[1], A::OBSERVATION_USAGE_DETAILS))->toBe(usageOfTheAnswer())
             ->and(app(Tracer::class)->current())->toBeNull();
     });
 
@@ -425,7 +440,7 @@ describe('content capture', function (): void {
         expect($spans)->toHaveCount(4)
             ->and($spans)->each(fn ($span) => $span->attributes->not->toHaveKey(A::OBSERVATION_INPUT)->not->toHaveKey(A::OBSERVATION_OUTPUT))
             ->and($generations[1]['attributes'][A::OBSERVATION_MODEL_NAME])->toBe('gpt-5-2025-08-07')
-            ->and(jsonAttribute($generations[1], A::OBSERVATION_USAGE_DETAILS))->toBe(['input' => 812, 'input_cache_read' => 200, 'output' => 64])
+            ->and(jsonAttribute($generations[1], A::OBSERVATION_USAGE_DETAILS))->toBe(usageOfTheAnswer())
             ->and(metadataOf(ofType($spans, 'agent')[0])['tools'])->toHaveCount(3);
     });
 

@@ -64,7 +64,7 @@ The rule: match Python exactly, except where PHP or Laravel makes it impossible.
 - **Content capture off by default (PHI)**, instead of `LANGFUSE_OBSERVE_DECORATOR_IO_CAPTURE_ENABLED` defaulting on.
 - **Missing keys stay silent**, invalid settings warn rather than raise, and the environment falls back to `APP_ENV`.
 - **Not applicable to `laravel/ai`:** media upload, multi-project routing, baggage and OTel provider hooks.
-- **Needs an upstream `laravel/ai` change:** a streamed response's `service_tier` and its other response fields.
+- **Needs an upstream `laravel/ai` change:** a streamed response's `service_tier` and its other response fields (Python's streamed-Responses metadata), and a streamed OpenRouter call's reported cost. A streamed call keeps the requested `service_tier` only.
 - **Wire and config (closed #2, #3, #11, #12, #13, #19 and the wire parts of #20):**
   - `LANGFUSE_DEBUG` logs each span's name and ids and each export's status, never the attributes Python's debug line prints, since those carry content (PHI).
   - The 128-attribute cap is fixed (no `OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT`) and applied once when the span is encoded rather than per write, so its warning can repeat if a span is encoded twice.
@@ -78,6 +78,13 @@ The rule: match Python exactly, except where PHP or Laravel makes it impossible.
   - The exception class in a `startAsCurrentObservation` status message is PHP's (`RuntimeException: …` where Python writes `RuntimeError: …`). Both read back as level ERROR.
   - `updateCurrentObservation` stays as a deprecated alias next to `updateCurrentSpan`/`updateCurrentGeneration`. `startObservation` also keeps `promptName`/`promptVersion` next to `prompt`, for the agent listener.
   - Wrongly typed propagated values (`userId: 12345`, a `null` tag) are now dropped with a warning, as in Python. This replaces observe D10's coercion difference.
+- **Generation content (gaps 4, 6–10):**
+  - Inlined file bytes in a request body are replaced by `[<mime>, <n> bytes]`; Python uploads them as Langfuse media.
+  - Reasoning items keep `encrypted_content` stripped, as before.
+  - A step whose request is never sent over Laravel's HTTP client (`Agent::fake()`, or a gateway that bypasses it) keeps the rebuilt conversation as input and model parameters derived from the agent's options.
+  - Anthropic, Gemini and other native APIs have no Python integration: their input is the native request body, their parameters and tool calls follow LangChain (`{name, args, id, type: "tool_call"}`), and a failure costs `{"total": 0}`.
+  - `metadata.failed_over` stays on a generation laravel/ai failed over from; Python has no failover.
+  - `completion_start_time` is the moment a streamed response's headers arrive, just ahead of its first event.
 
 ## Decisions taken by the user (2026-10-16)
 
