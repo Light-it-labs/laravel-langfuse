@@ -35,6 +35,8 @@ final readonly class LangfuseAttributes
 
     public const OBSERVATION_USAGE_DETAILS = 'langfuse.observation.usage_details';
 
+    public const OBSERVATION_COST_DETAILS = 'langfuse.observation.cost_details';
+
     public const OBSERVATION_COMPLETION_START_TIME = 'langfuse.observation.completion_start_time';
 
     public const OBSERVATION_PROMPT_NAME = 'langfuse.observation.prompt.name';

@@ -64,6 +64,9 @@ final readonly class SpanEncoder
                 LangfuseAttributes::OBSERVATION_USAGE_DETAILS => $observation->usageDetails === null
                     ? null
                     : self::json($observation->usageDetails),
+                LangfuseAttributes::OBSERVATION_COST_DETAILS => $observation->costDetails === null
+                    ? null
+                    : self::json($observation->costDetails),
                 LangfuseAttributes::OBSERVATION_COMPLETION_START_TIME => $observation->completionStartTime === null
                     ? null
                     : self::json($observation->completionStartTime->toIso8601()),

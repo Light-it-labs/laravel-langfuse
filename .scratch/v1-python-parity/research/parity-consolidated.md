@@ -1,0 +1,74 @@
+# Python SDK parity: consolidated gap list
+
+Built from the five parity reports read against langfuse-python v5.0.2 and our `main` at de80d47:
+- [generation content](python-generation-serialization.md)
+- [API and config](parity-api-and-config.md)
+- [wire and export](parity-wire-and-export.md)
+- [observe and context](parity-observe-and-context.md)
+- [prompt management](parity-prompt-management.md)
+
+The rule: match Python exactly, except where PHP or Laravel makes it impossible. Every such exception is listed below with its reason.
+
+## P0: breaks the app or corrupts data
+
+| # | Gap | Source |
+|---|---|---|
+| 1 | `propagateAttributes(tags: ['ok', null])` throws `TypeError` into the app. | observe D11 |
+| 2 | Invalid UTF-8 in input, name or status message drops the whole span. In metadata it becomes `null`. | wire P1.1 |
+| 3 | No port of Python's EventSerializer, so values are encoded wrongly: NaN/Inf become `0`, ints above 2^53 lose precision, `DateTime` becomes a struct, exceptions become `{}`, enums become `0`. With a mask active, NaN makes the whole value fall back. | wire P1.2, observe |
+| 4 | `service_tier` is never sent, so OpenAI flex and priority calls are priced at the standard tier. | generation |
+| 5 | Prompt fetches ignore `langfuse.timeout` (20 s × 3 tries), so a cold cache during an outage blocks for about 60 s. The outage memo never works because the class isn't bound. | prompts |
+
+## P1: visible in the UI next to a Python trace
+
+| # | Gap | Source |
+|---|---|---|
+| 6 | Generation input: Python records exactly what was sent (Responses API: instructions + input items, plus `tools`, `tool_choice`, `text`, `reasoning`). Ours rebuilds the conversation in our own message shape and has no tool schemas. | generation |
+| 7 | Model parameters: Python shows defaults (`temperature`, `max_tokens` "Infinity", `top_p`, penalties), uses `max_output_tokens` for the Responses API, and adds `service_tier`. Ours adds `max_steps`, `tool_choice` and raw provider options. | generation |
+| 8 | Usage keys: Python's OpenAI integration sends `input_cached_tokens`, `output_reasoning_tokens` and `total`, with zeros kept. Ours sends `input_cache_read` and `output_reasoning`, with no `total` and zeros omitted. Cost comes out the same. | generation (decision 09) |
+| 9 | Streamed OpenAI output is plain text; Python records the output items, the same as non-streamed. No `completion_start_time` on streams. | generation |
+| 10 | Tool-call shape, metadata keys, the $0 `cost_details` on errors, and OpenRouter-reported cost all differ from Python's. | generation |
+| 11 | Metadata that is a list or a plain string goes out as `metadata.0` / `metadata.masked`; Python sends one bare `langfuse.observation.metadata`. | wire |
+| 12 | The markers are never sent: `langfuse.internal.as_root` for explicit trace ids, and `is_app_root` on roots. Queued-job continuations stay marker-free. | wire, observe C1 |
+| 13 | Resource attributes `langfuse.environment` and `langfuse.release` are missing. Release has no fallback to the CI commit variables (`GITHUB_SHA` and nine others). | wire, API |
+| 14 | Non-ASCII `userId` and `sessionId` are dropped; Python keeps them. | observe D9 |
+| 15 | A closure that returns a Generator ends its observation before the body runs. A returned `StreamedResponse` isn't wrapped. | observe A8 |
+
+## P2: API surface and config
+
+| # | Gap | Source |
+|---|---|---|
+| 16 | Missing methods: `startAsCurrentObservation` (closure, `endOnExit`); `createEvent` on the facade and the observation; `Observation::observe` / `startAsCurrentObservation`; `getTraceUrl`; `authCheck`; `shutdown`. | API |
+| 17 | `updateCurrentObservation` should split into `updateCurrentSpan` and `updateCurrentGeneration`, the latter re-stamping the type. Missing parameters across the API: `name`, `output`, `level`, `statusMessage`, `costDetails`, `usageDetails`, `completionStartTime`, per-call `captureOutput`. | API, observe |
+| 18 | `currentTraceId()` and `currentObservationId()` return ghost ids when tracing is off; Python returns None. | API, observe |
+| 19 | Config: no `LANGFUSE_BASE_URL` (Python reads it before `LANGFUSE_HOST`). `LANGFUSE_TRACING_ENABLED` parses `"0"` and empty differently. Missing `LANGFUSE_DEBUG`, additional headers, export path, compression and max batch bytes. | API, wire |
+| 20 | Smaller: a mask returning `null` for a metadata key writes `"null"`; an empty exception message records `''` instead of the class; `observe(as: 'event')` is accepted; an explicit `level=DEFAULT` isn't sent; no 128-attribute cap; no `kind`; no `x-langfuse-public-key` header. | observe, wire |
+
+## P3: prompt management
+
+| # | Gap | Source |
+|---|---|---|
+| 21 | No `getPrompt()` returning `TextPrompt` / `ChatPrompt` objects (`isFallback`, config, labels, tags, `compile()` with Python's template parser); no version or label per call; chat prompts always fall back; blank prompt text is rejected. | prompts |
+| 22 | Linking: no `prompt:` on the observation APIs or on `propagateAttributes`; fallbacks shouldn't link. The link sits in visible Context, so it ends up in every log record and job payload. | prompts |
+| 23 | A failed background cache refresh is reported to the app's error tracker; a 404 doesn't evict the cached prompt. | prompts |
+| 24 | Nice to have: per-call TTL, retries and timeout; throwing without a fallback; `createPrompt`, `updatePrompt`, `clearPromptCache`. | prompts |
+
+## Justified differences (kept, documented)
+
+- **PHP runtime:**
+  - The export runs at the end of each unit of work, with a pause after a failure; Python has a background thread.
+  - The sibling tie-break; the safety net that ends open observations.
+  - Closures instead of decorators and context managers.
+  - The prompt cache is Laravel's shared cache plus `defer()`, instead of a process cache with refresh threads.
+- **Encoding:** OTLP/JSON instead of protobuf, and our own instrumentation scope.
+- **Content capture off by default (PHI)**, instead of `LANGFUSE_OBSERVE_DECORATOR_IO_CAPTURE_ENABLED` defaulting on.
+- **Missing keys stay silent**, invalid settings warn rather than raise, and the environment falls back to `APP_ENV`.
+- **Not applicable to `laravel/ai`:** media upload, multi-project routing, baggage and OTel provider hooks.
+- **Needs an upstream `laravel/ai` change:** a streamed response's `service_tier` and its other response fields.
+
+## Decisions taken by the user (2026-10-16)
+
+- **Generation input:** the exact request body sent to the provider (credentials removed), as Python records the OpenAI kwargs. This includes tool schemas and, for OpenAI's stateful Responses mode, only what is new on each step. Supersedes the rebuilt-conversation input in ticket 06.
+- **Usage keys:** Python's OpenAI-integration keys (`input`, `input_cached_tokens`, `output`, `output_reasoning_tokens`, `total`), with zeros kept. Supersedes ticket 09's canonical keys and its "omit zeros, no total" rule. Cache writes keep Langfuse's priced alias, since Python's OpenAI path has no write counter.
+- **Generation name:** Python's (`OpenAI-generation` for OpenAI and Azure, and the equivalent provider-named generation elsewhere). Supersedes ticket 06's agent-class name. The agent observation keeps the agent class name.
+- **Host:** 100% Python. Read `LANGFUSE_BASE_URL`, then `LANGFUSE_HOST`, then default to `https://cloud.langfuse.com`. Apps set the host explicitly.

@@ -46,3 +46,5 @@ Every generation emits `langfuse.observation.usage_details` as JSON with one ali
 
 - Zeros are still omitted, and no `total` or `cost_details` is sent. Anthropic's thinking tokens are now reported as `reasoningTokens`.
 - A probe on 1.2.3 confirmed the agent event lifecycle from [ticket 02](02-laravel-ai-invocation-lifecycle.md) is unchanged: same events, same order, shared invocation ids, lazy streams. One change: 1.x mints conversation ids itself (UUIDv7).
+
+**Superseded in part (2026-10-16):** see [the consolidated parity decisions](../research/parity-consolidated.md#decisions-taken-by-the-user-2026-10-16): generation input, name and usage keys now follow the Python SDK exactly.

@@ -37,6 +37,14 @@ final class Observation
     /** @var array<string, int>|null */
     public private(set) array|null $usageDetails = null;
 
+    /**
+     * Costs the caller already knows (a provider-reported cost, or zeros for a failed call, as the
+     * Python SDK sends them); when set, Langfuse uses these instead of pricing the usage itself.
+     *
+     * @var array<string, float>|null
+     */
+    public private(set) array|null $costDetails = null;
+
     public private(set) OtelTimestamp|null $completionStartTime = null;
 
     public private(set) string|null $promptName = null;
@@ -77,6 +85,7 @@ final class Observation
      * @param array<string, mixed>|null $metadata
      * @param array<string, mixed>|null $modelParameters
      * @param array<string, int>|null $usageDetails
+     * @param array<string, float>|null $costDetails
      */
     public function update(
         mixed $input = null,
@@ -91,6 +100,7 @@ final class Observation
         OtelTimestamp|null $completionStartTime = null,
         string|null $promptName = null,
         int|null $promptVersion = null,
+        array|null $costDetails = null,
     ): self {
         if (! $this->recording || $this->endTime !== null) {
             return $this;
@@ -119,6 +129,7 @@ final class Observation
             $this->model = $model ?? $this->model;
             $this->modelParameters = $modelParameters ?? $this->modelParameters;
             $this->usageDetails = $usageDetails ?? $this->usageDetails;
+            $this->costDetails = $costDetails ?? $this->costDetails;
             $this->completionStartTime = $completionStartTime ?? $this->completionStartTime;
             $this->promptName = $promptName ?? $this->promptName;
             $this->promptVersion = $promptVersion ?? $this->promptVersion;

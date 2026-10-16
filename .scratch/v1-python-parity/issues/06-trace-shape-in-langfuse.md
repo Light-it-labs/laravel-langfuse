@@ -53,3 +53,5 @@ A sub-agent is an `agent` nested under its `tool` observation, never under the g
 **Content capture off.** Every input, output and message drops out. The hierarchy, names, models, parameters, usage, cost, timings, levels and status messages stay.
 
 Verified in the UI: the hierarchy renders, the AGENT, GENERATION and TOOL types render, cost is computed per generation including `input_cache_read`, and propagated `user.id`, `session.id`, metadata and version show on the trace.
+
+**Superseded in part (2026-10-16):** see [the consolidated parity decisions](../research/parity-consolidated.md#decisions-taken-by-the-user-2026-10-16): generation input, name and usage keys now follow the Python SDK exactly.

@@ -345,6 +345,15 @@ describe('encoding', function (): void {
         ])->and($span)->not->toHaveKey('status');
     });
 
+    it('sends cost details on a generation, as the Python SDK does for a failed call', function (): void {
+        $generation = $this->tracer->startObservation('OpenAI-generation', ObservationType::Generation);
+        $generation->update(costDetails: ['input' => 0.0, 'output' => 0.0, 'total' => 0.0]);
+        $generation->end();
+
+        expect(wireSpan($generation)['attributes']['langfuse.observation.cost_details'])
+            ->toBe('{"input":0.0,"output":0.0,"total":0.0}');
+    });
+
     it('leaves generation fields off other types', function (): void {
         $tool = $this->tracer->startObservation('LookupOrder', ObservationType::Tool, model: 'gpt-5');
         $tool->update(usageDetails: ['input' => 1]);
