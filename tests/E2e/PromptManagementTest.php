@@ -18,7 +18,6 @@ use Lightit\Langfuse\Testing\RecordedObservation;
 use Lightit\Langfuse\Tests\E2e\Support\LangfuseApi;
 use Lightit\Langfuse\Tests\E2e\Support\TeeExporter;
 use Lightit\Langfuse\Tests\Support\Agents\LivePromptAgent;
-use Lightit\Langfuse\Tracing\Tracer;
 
 /**
  * Prompt management against the local Langfuse: synthetic prompts are created, fetched, compiled
@@ -45,7 +44,8 @@ beforeEach(function (): void {
 
     $this->fake = LangfuseFake::install();
     app()->instance(Exporter::class, new TeeExporter($this->fake, app(HttpExporter::class)));
-    app()->forgetInstance(Tracer::class);
+    // A new unit of work: the tracer and the scoped listener that holds it start fresh together.
+    app()->forgetScopedInstances();
 
     $this->name = 'e2e/prompts-' . Str::lower(Str::random(8));
 
@@ -101,7 +101,7 @@ it('fetches and compiles a chat prompt with a placeholder, and links a generatio
             ['role' => 'user', 'content' => 'Hi'],
         ]);
 
-    Langfuse::startObservation('chat-call', as: 'generation', promptName: $prompt->name, promptVersion: $prompt->version)->end();
+    Langfuse::startObservation('chat-call', as: 'generation', prompt: $prompt)->end();
 
     $generation = ($this->readBack)()['chat-call'];
 

@@ -109,7 +109,8 @@ beforeEach(function (): void {
 
     $this->fake = LangfuseFake::install();
     app()->instance(Exporter::class, new TeeExporter($this->fake, app(HttpExporter::class)));
-    app()->forgetInstance(Tracer::class);
+    // A new unit of work: the tracer and the scoped listener that holds it start fresh together.
+    app()->forgetScopedInstances();
 
     /**
      * @return array{0: array<string, array<string, mixed>>, 1: array<string, array<string, mixed>>} the fake's and the read-back's observations by id
