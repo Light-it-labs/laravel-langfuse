@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Lightit\Langfuse;
 
+use Closure;
+use Illuminate\Container\Container;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Log\Context\Events\ContextDehydrating;
@@ -68,24 +70,40 @@ final class LangfuseServiceProvider extends ServiceProvider
     }
 
     /**
-     * Scoped like the tracer, because the listener holds the runs still in flight. Listening by
-     * class name rather than subscribing an instance resolves it per event, so nothing about
-     * tracing is built until an agent runs.
+     * Scoped like the tracer, because the listener holds the runs still in flight. It is resolved
+     * per event, so nothing about tracing is built until an agent runs.
      */
     private function traceAgentInvocations(): void
     {
         $this->app->scoped(TraceAgentInvocations::class);
 
         foreach (TraceAgentInvocations::subscribe() as $event => $method) {
-            Event::listen($event, [TraceAgentInvocations::class, $method]);
+            Event::listen($event, self::fromCurrentContainer(TraceAgentInvocations::class, $method));
         }
     }
 
     private function carryTracesIntoQueuedJobs(): void
     {
         $events = $this->app->make(Dispatcher::class);
-        $events->listen(ContextDehydrating::class, [QueuedTraceContext::class, 'dehydrating']);
-        $events->listen(ContextHydrated::class, [QueuedTraceContext::class, 'hydrated']);
+        $events->listen(ContextDehydrating::class, self::fromCurrentContainer(QueuedTraceContext::class, 'dehydrating'));
+        $events->listen(ContextHydrated::class, self::fromCurrentContainer(QueuedTraceContext::class, 'hydrated'));
+    }
+
+    /**
+     * Octane serves each request from a clone of the application, but the event dispatcher keeps
+     * the container it was built with, so a listener registered by class name would get the
+     * original application's tracer: never finished, and shared by every request. Resolving from
+     * the current container at dispatch time reaches the request's own.
+     *
+     * @param class-string $listener
+     *
+     * @return Closure(object): void
+     */
+    private static function fromCurrentContainer(string $listener, string $method): Closure
+    {
+        return static function (object $event) use ($listener, $method): void {
+            Container::getInstance()->make($listener)->{$method}($event);
+        };
     }
 
     /**
