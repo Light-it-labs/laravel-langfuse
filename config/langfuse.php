@@ -61,11 +61,15 @@ return [
     // The largest export request, measured before compression; a positive integer, else 64 MiB.
     'otel_max_batch_size_bytes' => env('LANGFUSE_OTEL_MAX_BATCH_SIZE_BYTES'),
     // Prompt management puts Langfuse in the request path, unlike tracing, so it is gated
-    // separately: off means Agents use the instructions compiled into the build.
+    // separately: off, every fetch fails as if Langfuse were down and fallbacks are served.
     'prompts' => [
         'enabled' => (bool) env('LANGFUSE_PROMPTS_ENABLED', false),
-        'label' => env('LANGFUSE_PROMPTS_LABEL', 'production'),
-        'fresh_seconds' => (int) env('LANGFUSE_PROMPTS_FRESH_SECONDS', 60),
-        'stale_seconds' => (int) env('LANGFUSE_PROMPTS_STALE_SECONDS', 86_400),
+        // Used when a call names neither a version nor a label; unset, Langfuse serves "production".
+        'label' => env('LANGFUSE_PROMPTS_LABEL'),
+        // The Python SDK's default cache TTL, overridable per call.
+        'fresh_seconds' => env('LANGFUSE_PROMPT_CACHE_DEFAULT_TTL_SECONDS', env('LANGFUSE_PROMPTS_FRESH_SECONDS', 60)),
+        // How long an expired prompt may still be served while Langfuse can't refresh it. Python
+        // keeps it for the life of the process; a shared cache store needs a ceiling.
+        'stale_seconds' => env('LANGFUSE_PROMPTS_STALE_SECONDS', 86_400),
     ],
 ];

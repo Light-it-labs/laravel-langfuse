@@ -20,6 +20,7 @@ use Lightit\Langfuse\Export\HttpExporter;
 use Lightit\Langfuse\Export\QueueExporter;
 use Lightit\Langfuse\Export\WorkLifecycle;
 use Lightit\Langfuse\Listeners\TraceAgentInvocations;
+use Lightit\Langfuse\Prompts\FailedPromptFetches;
 use Lightit\Langfuse\Tracing\Masker;
 use Lightit\Langfuse\Tracing\QueuedTraceContext;
 use Lightit\Langfuse\Tracing\Tracer;
@@ -60,6 +61,9 @@ final class LangfuseServiceProvider extends ServiceProvider
 
         // Per process, so the in-memory pause survives across requests and jobs.
         $this->app->singleton(ExportPause::class);
+
+        $this->app->singleton(LangfusePrompts::class);
+        $this->app->scoped(FailedPromptFetches::class);
     }
 
     public function boot(): void
@@ -91,6 +95,7 @@ final class LangfuseServiceProvider extends ServiceProvider
         $events = $this->app->make(Dispatcher::class);
         $events->listen(ContextDehydrating::class, self::fromCurrentContainer(QueuedTraceContext::class, 'dehydrating'));
         $events->listen(ContextHydrated::class, self::fromCurrentContainer(QueuedTraceContext::class, 'hydrated'));
+        $events->listen(ContextDehydrating::class, LangfusePrompts::keepLinkOutOfQueuedJobs(...));
     }
 
     /**

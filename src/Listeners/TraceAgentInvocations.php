@@ -496,8 +496,8 @@ final class TraceAgentInvocations
      */
     private function resolveInstructions(AgentRun $run, Agent $agent): void
     {
-        Context::forget(LangfusePrompts::CONTEXT_PROMPT_NAME);
-        Context::forget(LangfusePrompts::CONTEXT_PROMPT_VERSION);
+        Context::forgetHidden(LangfusePrompts::CONTEXT_PROMPT_NAME);
+        Context::forgetHidden(LangfusePrompts::CONTEXT_PROMPT_VERSION);
 
         try {
             $run->instructions = (string) $agent->instructions();
@@ -505,8 +505,8 @@ final class TraceAgentInvocations
             $run->instructions = null;
         }
 
-        $name = Context::get(LangfusePrompts::CONTEXT_PROMPT_NAME);
-        $version = Context::get(LangfusePrompts::CONTEXT_PROMPT_VERSION);
+        $name = Context::getHidden(LangfusePrompts::CONTEXT_PROMPT_NAME);
+        $version = Context::getHidden(LangfusePrompts::CONTEXT_PROMPT_VERSION);
 
         $run->promptName = is_string($name) ? $name : null;
         $run->promptVersion = is_int($version) ? $version : null;

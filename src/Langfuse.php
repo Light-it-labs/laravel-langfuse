@@ -11,7 +11,9 @@ use Illuminate\Container\Container;
 use Illuminate\Support\Facades\Log;
 use Lightit\Langfuse\Otel\OtelIds;
 use Lightit\Langfuse\Otel\OtelTimestamp;
+use Lightit\Langfuse\Prompts\ChatPrompt;
 use Lightit\Langfuse\Prompts\LinkablePrompt;
+use Lightit\Langfuse\Prompts\TextPrompt;
 use Lightit\Langfuse\Support\LangfuseProject;
 use Lightit\Langfuse\Tracing\Masker;
 use Lightit\Langfuse\Tracing\Observation;
@@ -496,6 +498,69 @@ final readonly class Langfuse
     public function mask(Closure $mask): void
     {
         Container::getInstance()->make(Masker::class)->using($mask);
+    }
+
+    /**
+     * Python's `get_prompt`; see `LangfusePrompts::getPrompt()`.
+     *
+     * @param 'text'|'chat' $type
+     * @param string|list<array<string, mixed>>|null $fallback
+     */
+    public function getPrompt(
+        string $name,
+        int|null $version = null,
+        string|null $label = null,
+        string $type = 'text',
+        int|null $cacheTtlSeconds = null,
+        string|array|null $fallback = null,
+        int|null $maxRetries = null,
+        int|float|null $fetchTimeoutSeconds = null,
+    ): TextPrompt|ChatPrompt {
+        return $this->prompts()->getPrompt($name, $version, $label, $type, $cacheTtlSeconds, $fallback, $maxRetries, $fetchTimeoutSeconds);
+    }
+
+    /**
+     * Python's `create_prompt`.
+     *
+     * @param string|list<array<string, mixed>> $prompt
+     * @param list<string> $labels
+     * @param list<string>|null $tags
+     * @param 'text'|'chat' $type
+     * @param array<string, mixed>|null $config
+     */
+    public function createPrompt(
+        string $name,
+        string|array $prompt,
+        array $labels = [],
+        array|null $tags = null,
+        string $type = 'text',
+        array|null $config = null,
+        string|null $commitMessage = null,
+    ): TextPrompt|ChatPrompt {
+        return $this->prompts()->createPrompt($name, $prompt, $labels, $tags, $type, $config, $commitMessage);
+    }
+
+    /**
+     * Python's `update_prompt`.
+     *
+     * @param list<string> $newLabels
+     */
+    public function updatePrompt(string $name, int $version, array $newLabels = []): TextPrompt|ChatPrompt
+    {
+        return $this->prompts()->updatePrompt($name, $version, $newLabels);
+    }
+
+    /**
+     * Python's `clear_prompt_cache`.
+     */
+    public function clearPromptCache(): void
+    {
+        $this->prompts()->clearPromptCache();
+    }
+
+    private function prompts(): LangfusePrompts
+    {
+        return Container::getInstance()->make(LangfusePrompts::class);
     }
 
     private function project(): LangfuseProject

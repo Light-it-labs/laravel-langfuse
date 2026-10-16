@@ -5,13 +5,21 @@ declare(strict_types=1);
 namespace Lightit\Langfuse\Requests;
 
 use Lightit\Langfuse\LangfuseConnector;
+use Lightit\Langfuse\Support\Settings;
 use Saloon\Enums\Method;
 use Saloon\Http\Request;
+use Saloon\Traits\Plugins\HasTimeout;
 use Saloon\Traits\Request\HasConnector;
 
+/**
+ * One attempt only: `LangfusePrompts` retries on its own, as the Python SDK does around this call.
+ */
 final class GetPromptRequest extends Request
 {
     use HasConnector;
+    use HasTimeout;
+
+    public int|null $tries = 1;
 
     protected string $connector = LangfuseConnector::class;
 
@@ -19,7 +27,9 @@ final class GetPromptRequest extends Request
 
     public function __construct(
         private readonly string $name,
-        private readonly string $label,
+        private readonly int|null $version = null,
+        private readonly string|null $label = null,
+        private readonly float|null $timeoutSeconds = null,
     ) {
     }
 
@@ -33,10 +43,27 @@ final class GetPromptRequest extends Request
     }
 
     /**
-     * @return array<string, string>
+     * Python's `fetch_timeout_seconds`, defaulting to the SDK-wide timeout; it bounds the connection
+     * as well, as httpx's single timeout does.
+     */
+    public function getRequestTimeout(): float
+    {
+        return $this->timeoutSeconds ?? Settings::number('langfuse.timeout', 5.0, 0.1, 300.0);
+    }
+
+    public function getConnectTimeout(): float
+    {
+        return $this->getRequestTimeout();
+    }
+
+    /**
+     * @return array<string, int|string>
      */
     protected function defaultQuery(): array
     {
-        return ['label' => $this->label];
+        return array_filter(
+            ['version' => $this->version, 'label' => $this->label],
+            static fn (int|string|null $value): bool => $value !== null,
+        );
     }
 }

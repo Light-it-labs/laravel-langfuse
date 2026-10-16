@@ -26,6 +26,10 @@ use Lightit\Langfuse\Testing\LangfuseFake;
  * @method static void flush()
  * @method static void shutdown()
  * @method static void mask(\Closure $mask)
+ * @method static \Lightit\Langfuse\Prompts\TextPrompt|\Lightit\Langfuse\Prompts\ChatPrompt getPrompt(string $name, int|null $version = null, string|null $label = null, string $type = 'text', int|null $cacheTtlSeconds = null, string|array<int, array<string, mixed>>|null $fallback = null, int|null $maxRetries = null, int|float|null $fetchTimeoutSeconds = null)
+ * @method static \Lightit\Langfuse\Prompts\TextPrompt|\Lightit\Langfuse\Prompts\ChatPrompt createPrompt(string $name, string|array<int, array<string, mixed>> $prompt, array<int, string> $labels = [], array<int, string>|null $tags = null, string $type = 'text', array<string, mixed>|null $config = null, string|null $commitMessage = null)
+ * @method static \Lightit\Langfuse\Prompts\TextPrompt|\Lightit\Langfuse\Prompts\ChatPrompt updatePrompt(string $name, int $version, array<int, string> $newLabels = [])
+ * @method static void clearPromptCache()
  *
  * @see LangfuseManager
  */
