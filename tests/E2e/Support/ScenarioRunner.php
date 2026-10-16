@@ -1,0 +1,132 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Lightit\Langfuse\Tests\E2e\Support;
+
+use Lightit\Langfuse\Otel\OtelTimestamp;
+use Lightit\Langfuse\Tracing\Observation;
+use Lightit\Langfuse\Tracing\ObservationLevel;
+use Lightit\Langfuse\Tracing\ObservationType;
+use Lightit\Langfuse\Tracing\PropagatedAttributes;
+use Lightit\Langfuse\Tracing\Tracer;
+use RuntimeException;
+
+/**
+ * Replays a scenario from `scenarios.json` through the real tracer, the same way
+ * `python/run_scenarios.py` replays it through the Python SDK.
+ */
+final readonly class ScenarioRunner
+{
+    /**
+     * @param array{name: string, version: int}|null $prompt the prompt a `"prompt": true` node links
+     */
+    public function __construct(
+        private Tracer $tracer,
+        private array|null $prompt = null,
+    ) {
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    public static function scenarios(): array
+    {
+        $decoded = json_decode((string) file_get_contents(__DIR__ . '/../scenarios.json'), true, flags: JSON_THROW_ON_ERROR);
+
+        return $decoded['scenarios'];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public static function scenario(string $name): array
+    {
+        foreach (self::scenarios() as $scenario) {
+            if ($scenario['name'] === $name) {
+                return $scenario;
+            }
+        }
+
+        throw new RuntimeException("No scenario named {$name}.");
+    }
+
+    /**
+     * Runs the scenario and returns its trace id.
+     *
+     * @param array<string, mixed> $scenario
+     */
+    public function run(array $scenario): string
+    {
+        $propagate = $scenario['propagate'] ?? null;
+
+        if ($propagate === null) {
+            return $this->node($scenario['root'])->traceId;
+        }
+
+        return $this->tracer->propagate(
+            PropagatedAttributes::make(
+                userId: $propagate['user_id'] ?? null,
+                sessionId: $propagate['session_id'] ?? null,
+                tags: $propagate['tags'] ?? [],
+                metadata: $propagate['metadata'] ?? [],
+                version: $propagate['version'] ?? null,
+                traceName: $propagate['trace_name'] ?? null,
+            ),
+            fn (): string => $this->node($scenario['root'])->traceId,
+        );
+    }
+
+    /**
+     * @param array<string, mixed> $node
+     */
+    private function node(array $node): Observation
+    {
+        $type = ObservationType::from($node['type']);
+        $linked = ($node['prompt'] ?? false) === true && $this->prompt !== null;
+
+        $observation = $this->tracer->startObservation(
+            name: $node['name'],
+            as: $type,
+            input: $node['input'] ?? null,
+            metadata: $node['metadata'] ?? null,
+            version: $node['version'] ?? null,
+            model: $node['model'] ?? null,
+            modelParameters: $node['model_parameters'] ?? null,
+            promptName: $linked ? $this->prompt['name'] : null,
+            promptVersion: $linked ? $this->prompt['version'] : null,
+        );
+
+        if (($node['public'] ?? false) === true) {
+            $observation->setTraceAsPublic();
+        }
+
+        if (($node['completion_start'] ?? false) === true) {
+            $observation->update(completionStartTime: OtelTimestamp::now());
+        }
+
+        $this->tracer->withActive($observation, function () use ($node): void {
+            foreach ($node['children'] ?? [] as $child) {
+                // Distinct start times keep sibling order unambiguous on the read-back.
+                usleep(2_000);
+                $this->node($child);
+            }
+        });
+
+        $observation->update(
+            output: $node['output'] ?? null,
+            level: isset($node['level']) ? ObservationLevel::from($node['level']) : null,
+            statusMessage: $node['status_message'] ?? null,
+            usageDetails: $node['usage_details'] ?? null,
+        );
+
+        if (isset($node['error'])) {
+            $observation->fail(new RuntimeException($node['error']));
+        }
+
+        usleep(1_000);
+        $observation->end();
+
+        return $observation;
+    }
+}

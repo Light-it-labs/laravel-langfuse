@@ -34,6 +34,8 @@
     },
     "scripts": {
         "test": "pest",
+        "test:e2e": "LANGFUSE_E2E=1 pest --testsuite=E2e",
+        "parity": "tests/E2e/python/parity.sh",
         "analyse": "phpstan analyse"
     },
     "config": {

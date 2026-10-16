@@ -2,13 +2,18 @@
 <phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
          xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
          bootstrap="vendor/autoload.php"
-         colors="true">
+         colors="true"
+         defaultTestSuite="Unit,Feature">
     <testsuites>
         <testsuite name="Unit">
             <directory>tests/Unit</directory>
         </testsuite>
         <testsuite name="Feature">
             <directory>tests/Feature</directory>
+        </testsuite>
+        <!-- Opt-in: needs docker/langfuse running and LANGFUSE_E2E=1. -->
+        <testsuite name="E2e">
+            <directory>tests/E2e</directory>
         </testsuite>
     </testsuites>
     <source>

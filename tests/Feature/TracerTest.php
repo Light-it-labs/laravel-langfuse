@@ -5,23 +5,46 @@ declare(strict_types=1);
 namespace Lightit\Langfuse\Tests\Feature;
 
 use Illuminate\Support\Facades\Config;
-use Lightit\Langfuse\Export\Exporter;
 use Lightit\Langfuse\Otel\OtelIds;
-use Lightit\Langfuse\Tests\Support\InMemoryExporter;
+use Lightit\Langfuse\Testing\LangfuseFake;
+use Lightit\Langfuse\Testing\RecordedObservation;
 use Lightit\Langfuse\Tracing\Masker;
+use Lightit\Langfuse\Tracing\Observation;
 use Lightit\Langfuse\Tracing\ObservationLevel;
 use Lightit\Langfuse\Tracing\ObservationType;
 use Lightit\Langfuse\Tracing\PropagatedAttributes;
+use Lightit\Langfuse\Tracing\SpanEncoder;
 use Lightit\Langfuse\Tracing\Tracer;
 use RuntimeException;
 
+/**
+ * The span exactly as it goes on the wire, attributes flattened to key => value.
+ *
+ * @return array<string, mixed>
+ */
+function wireSpan(Observation $observation, string|null $environment = 'testing', string|null $release = null): array
+{
+    $span = (new SpanEncoder($environment, $release))->encode($observation)->toArray();
+    $attributes = [];
+
+    foreach ($span['attributes'] as $attribute) {
+        $value = $attribute['value'];
+        $attributes[$attribute['key']] = match (true) {
+            isset($value['arrayValue']) => array_column($value['arrayValue']['values'], 'stringValue'),
+            isset($value['intValue']) => (int) $value['intValue'],
+            default => reset($value),
+        };
+    }
+
+    $span['attributes'] = $attributes;
+
+    return $span;
+}
+
 beforeEach(function (): void {
-    Config::set('langfuse.public_key', 'pk-lf-test');
-    Config::set('langfuse.secret_key', 'sk-lf-test');
     Config::set('app.env', 'testing');
 
-    $this->exporter = new InMemoryExporter();
-    app()->instance(Exporter::class, $this->exporter);
+    $this->fake = LangfuseFake::install();
     $this->tracer = app(Tracer::class);
 });
 
@@ -89,28 +112,26 @@ describe('export', function (): void {
 
         $this->tracer->flush();
 
-        expect($this->exporter->spans())->toHaveCount(1)
-            ->and($this->exporter->span('child')['parentSpanId'])->toBe($root->id)
-            ->and($this->tracer->bufferedCount())->toBe(0);
+        expect($this->tracer->bufferedCount())->toBe(0)
+            ->and($this->fake->observations()->sole()->parentId)->toBe($root->id);
     });
 
     it('ends an observation only once', function (): void {
         $observation = $this->tracer->startObservation('root');
         $observation->end();
         $observation->end();
-        $this->tracer->flush();
 
-        expect($this->exporter->spans())->toHaveCount(1);
+        $this->fake->assertObservationCount(1);
     });
 
     it('records an event as a zero-length observation', function (): void {
         $this->tracer->event('cache-miss', metadata: ['key' => 'orders']);
-        $this->tracer->flush();
 
-        $span = $this->exporter->span('cache-miss');
+        $event = $this->fake->observations()->sole();
 
-        expect($span['startTimeUnixNano'])->toBe($span['endTimeUnixNano'])
-            ->and($span['attributes']['langfuse.observation.type'])->toBe('event');
+        expect($event->startTime->equalTo($event->endTime))->toBeTrue()
+            ->and($event->type)->toBe(ObservationType::Event)
+            ->and($event->metadata)->toBe(['key' => 'orders']);
     });
 });
 
@@ -120,11 +141,10 @@ describe('when nothing should be recorded', function (): void {
 
         $observation = $this->tracer->startObservation('root', input: 'hello');
         $observation->end();
-        $this->tracer->flush();
 
         expect($observation->recording)->toBeFalse()
-            ->and($observation->input)->toBeNull()
-            ->and($this->exporter->batches)->toBe([]);
+            ->and($observation->input)->toBeNull();
+        $this->fake->assertNothingTraced();
     });
 
     it('records nothing while a key is missing', function (): void {
@@ -145,9 +165,9 @@ describe('when nothing should be recorded', function (): void {
         $observation = $this->tracer->startObservation('root', input: 'hello');
         $observation->update(output: 'bye');
         $observation->end();
-        $this->tracer->flush();
 
-        expect($this->exporter->batches)->toBe([])->and($calls)->toBe(0);
+        $this->fake->assertNothingTraced();
+        expect($calls)->toBe(0);
     });
 
     it('gives every observation of a trace the same sampling verdict', function (): void {
@@ -173,19 +193,15 @@ describe('propagated attributes', function (): void {
         $after = $this->tracer->startObservation('after');
         $root->end();
         $after->end();
-        $this->tracer->flush();
 
         foreach (['root', 'child'] as $name) {
-            expect($this->exporter->span($name)['attributes'])
-                ->toMatchArray([
-                    'user.id' => 'user-123',
-                    'session.id' => 'conversation-1',
-                    'langfuse.trace.tags' => ['support'],
-                    'langfuse.trace.metadata.feature' => '"inbox"',
-                ]);
+            $this->fake->assertObservation($name, fn (RecordedObservation $o): bool => $o->userId === 'user-123'
+                && $o->sessionId === 'conversation-1'
+                && $o->tags === ['support']
+                && $o->metadata === ['feature' => 'inbox']);
         }
 
-        expect($this->exporter->span('after')['attributes'])->not->toHaveKey('user.id');
+        $this->fake->assertObservation('after', fn (RecordedObservation $o): bool => $o->userId === null);
     });
 });
 
@@ -212,8 +228,6 @@ describe('deferred work', function (): void {
 
 describe('encoding', function (): void {
     it('renders a generation as the Python SDK would', function (): void {
-        Config::set('langfuse.release', 'abc123');
-
         $generation = $this->tracer->startObservation(
             'SupportAgent',
             ObservationType::Generation,
@@ -226,9 +240,8 @@ describe('encoding', function (): void {
         );
         $generation->update(output: 'In transit.', usageDetails: ['input' => 812, 'output' => 64]);
         $generation->end();
-        $this->tracer->flush();
 
-        $span = $this->exporter->span('SupportAgent');
+        $span = wireSpan($generation, release: 'abc123');
 
         expect($span['attributes'])->toBe([
             'langfuse.observation.type' => 'generation',
@@ -249,35 +262,27 @@ describe('encoding', function (): void {
         $tool = $this->tracer->startObservation('LookupOrder', ObservationType::Tool, model: 'gpt-5');
         $tool->update(usageDetails: ['input' => 1]);
         $tool->end();
-        $this->tracer->flush();
 
-        expect($this->exporter->span('LookupOrder')['attributes'])
-            ->not->toHaveKey('langfuse.observation.model.name')
-            ->not->toHaveKey('langfuse.observation.usage_details');
+        $this->fake->assertObservation('LookupOrder', fn (RecordedObservation $o): bool => $o->model === null && $o->usageDetails === []);
     });
 
     it('marks a failure with the ERROR level and OTel error status', function (): void {
         $observation = $this->tracer->startObservation('step 0', ObservationType::Generation);
         $observation->fail(new RuntimeException('HTTP 429 from openai'));
         $observation->end();
-        $this->tracer->flush();
 
-        $span = $this->exporter->span('step 0');
-
-        expect($span['attributes'])->toMatchArray([
-            'langfuse.observation.level' => 'ERROR',
-            'langfuse.observation.status_message' => 'HTTP 429 from openai',
-        ])->and($span['status'])->toBe(['code' => 2, 'message' => 'HTTP 429 from openai']);
+        $this->fake->assertObservation('step 0', fn (RecordedObservation $o): bool => $o->level === ObservationLevel::Error
+            && $o->statusMessage === 'HTTP 429 from openai');
+        expect(wireSpan($observation)['status'])->toBe(['code' => 2, 'message' => 'HTTP 429 from openai']);
     });
 
     it('writes a WARNING level without an error status', function (): void {
         $observation = $this->tracer->startObservation('stream');
         $observation->update(level: ObservationLevel::Warning, statusMessage: 'Not ended before the request finished');
         $observation->end();
-        $this->tracer->flush();
 
-        expect($this->exporter->span('stream')['attributes']['langfuse.observation.level'])->toBe('WARNING')
-            ->and($this->exporter->span('stream'))->not->toHaveKey('status');
+        $this->fake->assertObservation('stream', fn (RecordedObservation $o): bool => $o->level === ObservationLevel::Warning);
+        expect(wireSpan($observation))->not->toHaveKey('status');
     });
 
     it('lets a propagated environment win over the configured one, and drops an invalid app env', function (): void {
@@ -286,18 +291,17 @@ describe('encoding', function (): void {
         $plain = $this->tracer->startObservation('plain');
         $plain->end();
         $this->tracer->propagate(PropagatedAttributes::make(environment: 'staging'), fn () => $this->tracer->startObservation('staged')->end());
-        $this->tracer->flush();
 
-        expect($this->exporter->span('plain')['attributes'])->not->toHaveKey('langfuse.environment')
-            ->and($this->exporter->span('staged')['attributes']['langfuse.environment'])->toBe('staging');
+        // Langfuse files an observation without an environment under "default".
+        $this->fake->assertObservation('plain', fn (RecordedObservation $o): bool => $o->environment === 'default')
+            ->assertObservation('staged', fn (RecordedObservation $o): bool => $o->environment === 'staging');
     });
 
     it('marks the trace public when asked', function (): void {
         $root = $this->tracer->startObservation('root');
         $root->setTraceAsPublic()->end();
-        $this->tracer->flush();
 
-        expect($this->exporter->span('root')['attributes']['langfuse.trace.public'])->toBeTrue();
+        $this->fake->assertObservation('root', fn (RecordedObservation $o): bool => $o->public);
     });
 });
 
