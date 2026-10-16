@@ -1,0 +1,84 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Lightit\Langfuse\Export;
+
+use Illuminate\Contracts\Container\Container;
+use Illuminate\Contracts\Events\Dispatcher;
+use Illuminate\Contracts\Foundation\Application;
+use Illuminate\Queue\Events\JobExceptionOccurred;
+use Illuminate\Queue\Events\JobFailed;
+use Illuminate\Queue\Events\JobProcessed;
+use Illuminate\Support\Facades\Log;
+use Lightit\Langfuse\Tracing\ObservationLevel;
+use Lightit\Langfuse\Tracing\Tracer;
+use Throwable;
+
+/**
+ * Drains the tracer when a unit of work ends, standing in for the Python SDK's background export
+ * thread and its `atexit` flush.
+ */
+final class WorkLifecycle
+{
+    public const string UNENDED_MESSAGE = 'Not ended before the request finished';
+
+    private const string OCTANE_REQUEST_TERMINATED = 'Laravel\Octane\Events\RequestTerminated';
+
+    public static function register(Application $app, Dispatcher $events): void
+    {
+        // Runs after the response is sent under FPM and Octane, after `defer()` callbacks, and at
+        // the end of an Artisan command.
+        $app->terminating(static function (Application $app): void {
+            self::finish($app);
+        });
+
+        // A `sync` job runs inside the request or command that dispatched it, whose work is still
+        // open; that unit's own end drains it. A failed attempt that will be retried only raises
+        // JobExceptionOccurred, and the worker resets the scoped tracer before the retry.
+        $events->listen(
+            [JobProcessed::class, JobExceptionOccurred::class, JobFailed::class],
+            static function (JobProcessed|JobExceptionOccurred|JobFailed $event) use ($app): void {
+                if ($event->connectionName !== 'sync') {
+                    self::finish($app);
+                }
+            },
+        );
+
+        if (class_exists(self::OCTANE_REQUEST_TERMINATED)) {
+            $events->listen(self::OCTANE_REQUEST_TERMINATED, static function (object $event) use ($app): void {
+                $sandbox = property_exists($event, 'sandbox') ? $event->sandbox : null;
+
+                self::finish($sandbox instanceof Container ? $sandbox : $app);
+            });
+        }
+    }
+
+    /**
+     * Ends every observation still open (an abandoned stream, a crash between events) and exports
+     * the buffer. The Python SDK drops unended spans; a PHP process won't live to end them later.
+     */
+    public static function finish(Container $container): void
+    {
+        if (! $container->resolved(Tracer::class)) {
+            return;
+        }
+
+        try {
+            $tracer = $container->make(Tracer::class);
+
+            foreach ($tracer->openObservations() as $observation) {
+                // An error recorded before the work ended says more than this warning would.
+                if ($observation->level !== ObservationLevel::Error) {
+                    $observation->update(level: ObservationLevel::Warning, statusMessage: self::UNENDED_MESSAGE);
+                }
+
+                $observation->end();
+            }
+
+            $tracer->flush();
+        } catch (Throwable $exception) {
+            Log::warning('Langfuse tracing failed.', ['reason' => $exception->getMessage()]);
+        }
+    }
+}

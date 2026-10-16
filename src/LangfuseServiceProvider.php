@@ -14,6 +14,8 @@ use Illuminate\Support\ServiceProvider;
 use InvalidArgumentException;
 use Lightit\Langfuse\Export\Exporter;
 use Lightit\Langfuse\Export\HttpExporter;
+use Lightit\Langfuse\Export\QueueExporter;
+use Lightit\Langfuse\Export\WorkLifecycle;
 use Lightit\Langfuse\Listeners\TraceAgentInvocations;
 use Lightit\Langfuse\Tracing\Masker;
 use Lightit\Langfuse\Tracing\QueuedTraceContext;
@@ -45,7 +47,7 @@ final class LangfuseServiceProvider extends ServiceProvider
             return $masker;
         });
 
-        $this->app->bind(Exporter::class, HttpExporter::class);
+        $this->registerExport();
 
         // The tracer holds one request's observations; a queue worker's or Octane's long-lived
         // container would otherwise leak them into the next unit of work.
@@ -62,6 +64,7 @@ final class LangfuseServiceProvider extends ServiceProvider
 
         $this->traceAgentInvocations();
         $this->carryTracesIntoQueuedJobs();
+        $this->bootExport();
     }
 
     /**
@@ -83,5 +86,21 @@ final class LangfuseServiceProvider extends ServiceProvider
         $events = $this->app->make(Dispatcher::class);
         $events->listen(ContextDehydrating::class, [QueuedTraceContext::class, 'dehydrating']);
         $events->listen(ContextHydrated::class, [QueuedTraceContext::class, 'hydrated']);
+    }
+
+    /**
+     * `LANGFUSE_EXPORT=deferred` (the default) sends over HTTP from this process at the end of each
+     * unit of work; `queue` hands batches to `ExportTracesJob`.
+     */
+    private function registerExport(): void
+    {
+        $this->app->bind(Exporter::class, static fn (Application $app): Exporter => Config::get('langfuse.export') === 'queue'
+            ? $app->make(QueueExporter::class)
+            : $app->make(HttpExporter::class));
+    }
+
+    private function bootExport(): void
+    {
+        WorkLifecycle::register($this->app, $this->app->make(Dispatcher::class));
     }
 }

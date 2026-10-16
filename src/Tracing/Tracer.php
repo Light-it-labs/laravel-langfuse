@@ -6,6 +6,7 @@ namespace Lightit\Langfuse\Tracing;
 
 use Closure;
 use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Log;
 use Lightit\Langfuse\Export\Exporter;
 use Lightit\Langfuse\Otel\OtelIds;
@@ -29,6 +30,11 @@ use Throwable;
  */
 final class Tracer
 {
+    /**
+     * OpenTelemetry's default `max_queue_size`, which the Python SDK keeps.
+     */
+    public const int MAX_QUEUE_SIZE = 2048;
+
     /** @var list<Observation> */
     private array $stack = [];
 
@@ -45,11 +51,16 @@ final class Tracer
 
     private RemoteParent|null $remoteParent = null;
 
+    private float $lastExportAt;
+
+    private bool $warnedFull = false;
+
     public function __construct(
         private readonly Exporter $exporter,
         private readonly Masker $masker,
     ) {
         $this->propagation = PropagatedAttributes::none();
+        $this->lastExportAt = self::clock();
     }
 
     /**
@@ -316,6 +327,7 @@ final class Tracer
 
         $spans = $this->buffer;
         $this->buffer = [];
+        $this->lastExportAt = self::clock();
 
         try {
             $this->exporter->export($spans);
@@ -337,9 +349,33 @@ final class Tracer
         }
 
         try {
-            $this->buffer[] = $this->encoder()->encode($observation);
+            $this->enqueue($this->encoder()->encode($observation));
         } catch (Throwable $exception) {
             $this->report($exception);
+        }
+    }
+
+    /**
+     * The batch span processor's queue without its worker thread: an ended span waits here and is
+     * drained inline once a batch is full or the schedule delay has passed, so a long job streams
+     * its observations instead of holding them all until it ends.
+     */
+    private function enqueue(OtelSpan $span): void
+    {
+        if (count($this->buffer) >= self::MAX_QUEUE_SIZE) {
+            array_shift($this->buffer);
+
+            if (! $this->warnedFull) {
+                $this->warnedFull = true;
+                Log::warning('The Langfuse export buffer is full; dropping the oldest observations.');
+            }
+        }
+
+        $this->buffer[] = $span;
+
+        if (count($this->buffer) >= self::numericConfig('langfuse.flush_at', 512)
+            || self::clock() - $this->lastExportAt > self::numericConfig('langfuse.flush_interval', 5)) {
+            $this->flush();
         }
     }
 
@@ -456,6 +492,25 @@ final class Tracer
         $environment = strtolower($environment);
 
         return PropagatedAttributes::isValidEnvironment($environment) ? $environment : null;
+    }
+
+    /**
+     * A threshold must never stop a span being buffered, so a value set as a string or an int is
+     * read as the number it means.
+     */
+    private static function numericConfig(string $key, float $default): float
+    {
+        $value = Config::get($key);
+
+        return is_numeric($value) ? (float) $value : $default;
+    }
+
+    /**
+     * Seconds, read through Laravel's date factory so a test can travel past the flush interval.
+     */
+    private static function clock(): float
+    {
+        return Date::now()->getPreciseTimestamp(3) / 1000;
     }
 
     private function report(Throwable $exception): void
