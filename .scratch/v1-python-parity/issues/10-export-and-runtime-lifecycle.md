@@ -63,7 +63,9 @@ The buffer is capped at 2048 observations. When it is full, the oldest is droppe
 
 **E10. `flush()`** synchronously exports every ended, buffered observation. Open ones aren't exported. It is the call for tests and long-lived CLI loops.
 
-**E11. Sibling ordering (added after the pilot; a known difference from Python).** Langfuse stores times to the millisecond and breaks ties between siblings arbitrarily, so a sub-millisecond tool could read after the step that followed it.
+**E11. Sibling ordering: removed on 2026-10-16.** Measured with `langfuse==5.0.2` against the local Langfuse: 30 of 30 traces with three instant siblings stored tied starts, read back in arbitrary order, because Langfuse keeps milliseconds (`DateTime64(3)`) and Python sends the real clock. Matching Python exactly, observations now start at the real time and end where they are told to, with no clamp. Events still end where they start, as Python's `create_event` does. The original decision, kept for the record:
+
+**E11 (original). Sibling ordering (added after the pilot; a known difference from Python).** Langfuse stores times to the millisecond and breaks ties between siblings arbitrarily, so a sub-millisecond tool could read after the step that followed it.
 - When a recording observation starts in the same millisecond as its latest sibling, or before its parent's start, the tracer moves the start to the next millisecond. It never moves more than 1 ms past the real time, so siblings started faster than one per millisecond may still tie.
 - An end time never precedes its start.
 - Explicit start times are left alone. Events take the same ordering and end where they start.

@@ -56,14 +56,6 @@ final class Tracer
 
     private RemoteParent|null $remoteParent = null;
 
-    /**
-     * The millisecond the latest child of each parent started in, keyed by parent id (or trace id
-     * for roots).
-     *
-     * @var array<string, int>
-     */
-    private array $lastSiblingStart = [];
-
     private float $lastExportAt;
 
     private bool $warnedFull = false;
@@ -186,7 +178,7 @@ final class Tracer
                 name: $name,
                 type: $as,
                 recording: $recording,
-                startTime: $startTime ?? ($recording ? $this->siblingOrderedNow($parentId ?? $traceId, $parent ?? $this->current()) : OtelTimestamp::now()),
+                startTime: $startTime ?? OtelTimestamp::now(),
                 propagated: $this->inheritedPropagation($parent, $traceId, $parentId),
                 asRoot: $explicit,
             );
@@ -481,11 +473,7 @@ final class Tracer
      */
     public function ended(Observation $observation): void
     {
-        unset($this->open[$observation->id], $this->lastSiblingStart[$observation->id]);
-
-        if ($observation->parentId === null) {
-            unset($this->lastSiblingStart[$observation->traceId]);
-        }
+        unset($this->open[$observation->id]);
 
         $this->deactivate($observation);
 
@@ -556,28 +544,6 @@ final class Tracer
         }
 
         return $parent === null ? [OtelIds::traceId(), null] : [$parent->traceId, $parent->id];
-    }
-
-    /**
-     * Langfuse stores times to the millisecond and breaks a tie between siblings arbitrarily, so a
-     * sub-millisecond tool and the step after it can read out of order. A child starting in the same
-     * millisecond as its latest sibling, or before its parent's (possibly moved) start, is moved to
-     * the next millisecond, but never more than 1 ms past the real time: siblings started faster
-     * than one per millisecond may still tie, rather than drift away from when they ran.
-     */
-    private function siblingOrderedNow(string $parentKey, Observation|null $parent): OtelTimestamp
-    {
-        $now = OtelTimestamp::now();
-        $real = $now->toMilliseconds();
-        $wanted = max(
-            ($this->lastSiblingStart[$parentKey] ?? $real - 1) + 1,
-            $parent !== null && $parent->id === $parentKey ? $parent->startTime->toMilliseconds() : $real,
-        );
-        $start = max($real, min($wanted, $real + 1));
-
-        $this->lastSiblingStart[$parentKey] = max($start, $this->lastSiblingStart[$parentKey] ?? $start);
-
-        return $start === $real ? $now : OtelTimestamp::fromMilliseconds($start);
     }
 
     /**

@@ -426,11 +426,7 @@ final class Observation
             return $this;
         }
 
-        $at ??= OtelTimestamp::now();
-
-        // The tracer may have moved the start up to 1 ms ahead to keep siblings in order, so a
-        // faster observation could otherwise end before it began.
-        $this->endTime = $at->isBefore($this->startTime) ? $this->startTime : $at;
+        $this->endTime = $at ?? OtelTimestamp::now();
         $this->tracer->ended($this);
 
         return $this;

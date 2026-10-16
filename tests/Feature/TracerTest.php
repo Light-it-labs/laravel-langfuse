@@ -94,78 +94,36 @@ describe('nesting', function (): void {
             ->and($joined->parentId)->toBe('aaaaaaaaaaaaaaaa');
     });
 
-    it('keeps siblings in order without running more than 1 ms ahead of real time', function (): void {
+    it('starts every observation at the real time, as Python does, even when siblings share a millisecond', function (): void {
         $agent = $this->tracer->startObservation('SupportAgent', ObservationType::Agent);
-        $previous = $agent->startTime->toMilliseconds();
 
-        foreach (range(1, 300) as $i) {
-            $sibling = $agent->startObservation("item-{$i}");
-            $sibling->end();
-            $realAfter = OtelTimestamp::now()->toMilliseconds();
-            $start = $sibling->startTime->toMilliseconds();
-
-            expect($start)->toBeGreaterThanOrEqual($previous)
-                ->and($start)->toBeLessThanOrEqual($realAfter + 1)
-                ->and($sibling->endTime?->isBefore($sibling->startTime))->toBeFalse();
-
-            $previous = $start;
-        }
-    });
-
-    it('moves a sibling that ties with the one before to the next millisecond', function (): void {
-        $agent = $this->tracer->startObservation('SupportAgent', ObservationType::Agent);
-        $moved = false;
-
-        // A sub-millisecond tool and the step after it: repeat until both land in one real ms.
-        foreach (range(1, 200) as $ignored) {
+        foreach (range(1, 50) as $ignored) {
+            $before = OtelTimestamp::now();
             $tool = $agent->startObservation('LookupOrder', ObservationType::Tool);
             $tool->end();
-            $real = OtelTimestamp::now()->toMilliseconds();
             $step = $agent->startObservation('step');
+            $after = OtelTimestamp::now();
             $step->end();
 
-            expect($step->startTime->toMilliseconds())->toBeGreaterThanOrEqual($tool->startTime->toMilliseconds());
-
-            if ($real === $tool->startTime->toMilliseconds() && $step->startTime->toMilliseconds() === $real + 1) {
-                $moved = true;
-            }
-
-            usleep(1500);
+            expect($tool->startTime->isBefore($before))->toBeFalse()
+                ->and($after->isBefore($step->startTime))->toBeFalse()
+                ->and($step->startTime->isBefore($tool->startTime))->toBeFalse();
         }
-
-        expect($moved)->toBeTrue();
     });
 
-    it('never starts a child before its parent', function (): void {
-        $agent = $this->tracer->startObservation('SupportAgent', ObservationType::Agent);
-        $agent->startObservation('first')->end();
-        $parent = $agent->startObservation('wrapper');
-        $child = $parent->startObservation('child');
+    it('ends where it is told to, even before its start, as Python does', function (): void {
+        $observation = $this->tracer->startObservation('backdated');
+        $earlier = OtelTimestamp::fromNanoString('1789689600000000000');
 
-        expect($child->startTime->isBefore($parent->startTime))->toBeFalse();
+        $observation->end($earlier);
+
+        expect($observation->endTime)->toBe($earlier);
     });
 
-    it('orders events like any other sibling and ends them where they start', function (): void {
-        $root = $this->tracer->startObservation('root');
-        $this->tracer->withActive($root, function (): void {
-            $this->tracer->startObservation('tool')->end();
-            $this->tracer->event('cache-miss');
-        });
-        $event = $this->fake->observations()->firstWhere('name', 'cache-miss');
+    it('ends an event where it starts', function (): void {
+        $event = $this->tracer->event('cache-miss');
 
-        expect($event)->not->toBeNull();
-    });
-
-    it('forgets a parent\'s sibling clock once the parent ends, so long-lived processes do not grow', function (): void {
-        foreach (range(1, 50) as $i) {
-            $root = $this->tracer->startObservation("root-{$i}");
-            $root->startObservation('child')->end();
-            $root->end();
-        }
-
-        $clock = (fn (): array => $this->lastSiblingStart)->call($this->tracer);
-
-        expect($clock)->toBe([]);
+        expect($event->endTime)->toBe($event->startTime);
     });
 
     it('leaves an explicit start time alone', function (): void {
