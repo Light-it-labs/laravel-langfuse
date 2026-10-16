@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\ServiceProvider;
 use InvalidArgumentException;
+use Lightit\Langfuse\Export\ExportPause;
 use Lightit\Langfuse\Export\Exporter;
 use Lightit\Langfuse\Export\HttpExporter;
 use Lightit\Langfuse\Export\QueueExporter;
@@ -56,6 +57,9 @@ final class LangfuseServiceProvider extends ServiceProvider
         $this->app->scoped(Tracer::class);
 
         $this->app->singleton(Langfuse::class);
+
+        // Per process, so the in-memory pause survives across requests and jobs.
+        $this->app->singleton(ExportPause::class);
     }
 
     public function boot(): void

@@ -6,6 +6,7 @@ namespace Lightit\Langfuse\Tests\Feature;
 
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Log;
+use Lightit\Langfuse\Export\ExportPause;
 use Lightit\Langfuse\Export\HttpExporter;
 use Lightit\Langfuse\Export\OtlpBatches;
 use Lightit\Langfuse\LangfuseConnector;
@@ -151,7 +152,7 @@ describe('batch splitting', function (): void {
         $twoSpans = strlen(json_encode(OtelTracePayload::wrap(array_slice($spans, 0, 2), 'pilot'), JSON_THROW_ON_ERROR));
         $mock = MockClient::global([ExportTracesRequest::class => MockResponse::make([], 200)]);
 
-        new HttpExporter(app(LangfuseConnector::class), maxRequestBytes: $twoSpans)->export($spans);
+        new HttpExporter(app(LangfuseConnector::class), app(ExportPause::class), maxRequestBytes: $twoSpans)->export($spans);
 
         $mock->assertSentCount(2);
         expect(array_map(sentSpanNames(...), $mock->getRecordedResponses()))->toBe([['first', 'second'], ['third']]);
@@ -170,7 +171,7 @@ describe('batch splitting', function (): void {
         ];
         $mock = MockClient::global([ExportTracesRequest::class => MockResponse::make([], 200)]);
 
-        new HttpExporter(app(LangfuseConnector::class), maxRequestBytes: 2000)->export($spans);
+        new HttpExporter(app(LangfuseConnector::class), app(ExportPause::class), maxRequestBytes: 2000)->export($spans);
 
         $mock->assertSentCount(1);
         expect(sentSpanNames($mock->getLastResponse()))->toBe(['small']);
@@ -185,16 +186,58 @@ describe('batch splitting', function (): void {
         expect(OtlpBatches::MAX_REQUEST_BYTES)->toBe(67_108_864);
     });
 
-    it('still sends the next batch after one fails', function (): void {
+    it('still sends the next batch when Langfuse rejects one batch as malformed', function (): void {
         Log::spy();
         $spans = [exportedSpan('one', '00f067aa0ba90201'), exportedSpan('two', '00f067aa0ba90202')];
         $oneSpan = strlen(json_encode(OtelTracePayload::wrap([$spans[0]], 'pilot'), JSON_THROW_ON_ERROR));
-        $mock = MockClient::global([MockResponse::make([], 500), MockResponse::make([], 200)]);
+        $mock = MockClient::global([MockResponse::make([], 400), MockResponse::make([], 200)]);
 
-        new HttpExporter(app(LangfuseConnector::class), maxRequestBytes: $oneSpan)->export($spans);
+        new HttpExporter(app(LangfuseConnector::class), app(ExportPause::class), maxRequestBytes: $oneSpan)->export($spans);
 
         $mock->assertSentCount(2);
         expect(sentSpanNames($mock->getLastResponse()))->toBe(['two']);
-        Log::shouldHaveReceived('warning')->with('Could not export traces to Langfuse.', ['status' => 500])->once();
+        Log::shouldHaveReceived('warning')->with('Could not export traces to Langfuse.', ['status' => 400])->once();
+    });
+
+    it('pauses exports after Langfuse fails, so an outage costs one timeout rather than one per request', function (): void {
+        Log::spy();
+        $spans = [exportedSpan('one', '00f067aa0ba90201'), exportedSpan('two', '00f067aa0ba90202')];
+        $oneSpan = strlen(json_encode(OtelTracePayload::wrap([$spans[0]], 'pilot'), JSON_THROW_ON_ERROR));
+        $mock = MockClient::global([MockResponse::make([], 503), MockResponse::make([], 200), MockResponse::make([], 200)]);
+        $exporter = new HttpExporter(app(LangfuseConnector::class), app(ExportPause::class), maxRequestBytes: $oneSpan);
+
+        $exporter->export($spans);
+        $exporter->export([exportedSpan('three', '00f067aa0ba90203')]);
+
+        $mock->assertSentCount(1);
+        Log::shouldHaveReceived('warning')
+            ->with('Langfuse export is paused after a failure; dropping observations until it resumes.', \Mockery::any())
+            ->once();
+
+        $this->travel(31)->seconds();
+        // Same-length name, so it fits the one-span request cap.
+        $exporter->export([exportedSpan('six', '00f067aa0ba90204')]);
+
+        $mock->assertSentCount(2);
+        expect(sentSpanNames($mock->getLastResponse()))->toBe(['six']);
+    });
+
+    it('shares the pause with other processes through the cache', function (): void {
+        MockClient::global([MockResponse::make([], 503)]);
+        new HttpExporter(app(LangfuseConnector::class), app(ExportPause::class))->export([exportedSpan('one', '00f067aa0ba90201')]);
+
+        // Another process: a fresh pause object, the same cache.
+        expect(new ExportPause()->isPaused())->toBeTrue();
+    });
+
+    it('can be switched off', function (): void {
+        Config::set('langfuse.export_pause_seconds', 0);
+        $mock = MockClient::global([MockResponse::make([], 503), MockResponse::make([], 200)]);
+        $exporter = new HttpExporter(app(LangfuseConnector::class), app(ExportPause::class));
+
+        $exporter->export([exportedSpan('one', '00f067aa0ba90201')]);
+        $exporter->export([exportedSpan('two', '00f067aa0ba90202')]);
+
+        $mock->assertSentCount(2);
     });
 });

@@ -77,3 +77,11 @@ The buffer is capped at 2048 observations. When it is full, the oldest is droppe
 **E6 refinement (code review).**
 - Finished work held open only so it can still be written to (W8's session stamping, a failed failover attempt) ends at the time it finished, with no WARNING.
 - A wrapper whose returned stream fails ends at ERROR, because laravel/ai's `then()` reports only success.
+
+**E13. Export pause (circuit breaker), added after measuring a hung Langfuse. A known difference from Python.**
+- Without it, a Langfuse that hangs costs every unit of work the full timeout, because PHP has no background thread. Measured against a 30 s hang with the 5 s timeout: an Artisan command took +5.5 s, a queue job +5.3 s, and an Octane worker was blocked 5 s after each response. HTTP under FPM doesn't add user latency, because the response is sent before `terminating`.
+- After a failed export (5xx, 429, 401/403, timeout or connection error), exports are skipped for `LANGFUSE_EXPORT_PAUSE_SECONDS` (default 30, 0 disables). The pause is shared through the cache so every process backs off, and kept in memory if the cache fails.
+- Dropped batches are logged once per pause per process. A 400 or 413 blames the batch, not Langfuse, so it doesn't pause.
+- The connect timeout is min(2 s, `LANGFUSE_TIMEOUT`), so a Langfuse refusing connections fails fast.
+- Measured with the pause: against the same hang, the first command took 5.2 s and the next four 0.2 s each.
+- Python keeps retrying from its background thread and never blocks later batches. Here a failure pauses the next ones on purpose.

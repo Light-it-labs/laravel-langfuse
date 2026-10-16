@@ -27,6 +27,9 @@ return [
     'flush_at' => (int) env('LANGFUSE_FLUSH_AT', 512),
     'flush_interval' => (float) env('LANGFUSE_FLUSH_INTERVAL', 5),
     'timeout' => (int) env('LANGFUSE_TIMEOUT', 5),
+    // After a failed export, skip exports this long (shared through the cache) so an unhealthy
+    // Langfuse costs one timeout per pause rather than one per request or job. 0 disables it.
+    'export_pause_seconds' => (int) env('LANGFUSE_EXPORT_PAUSE_SECONDS', 30),
     // Prompt management puts Langfuse in the request path, unlike tracing, so it is gated
     // separately: off means Agents use the instructions compiled into the build.
     'prompts' => [

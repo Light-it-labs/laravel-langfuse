@@ -55,9 +55,13 @@ final class ExportTracesRequest extends Request implements HasBody
         return $this->payload;
     }
 
+    /**
+     * A Langfuse that doesn't accept the connection should fail fast; only a slow answer may take
+     * the whole timeout.
+     */
     public function getConnectTimeout(): float
     {
-        return $this->getRequestTimeout();
+        return min(2.0, $this->getRequestTimeout());
     }
 
     public function getRequestTimeout(): float

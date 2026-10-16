@@ -17,12 +17,19 @@ final readonly class HttpExporter implements Exporter
 {
     public function __construct(
         private LangfuseConnector $connector,
+        private ExportPause $pause,
         private int $maxRequestBytes = OtlpBatches::MAX_REQUEST_BYTES,
     ) {
     }
 
     public function export(array $spans): void
     {
+        if ($this->pause->isPaused()) {
+            $this->pause->reportSkipped(count($spans));
+
+            return;
+        }
+
         try {
             $payloads = OtlpBatches::payloads($spans, $this->maxRequestBytes);
         } catch (Throwable $exception) {
@@ -44,15 +51,27 @@ final readonly class HttpExporter implements Exporter
      */
     public function send(array $payload): void
     {
+        if ($this->pause->isPaused()) {
+            $this->pause->reportSkipped(1);
+
+            return;
+        }
+
         try {
             $response = $this->connector->send(new ExportTracesRequest($payload));
 
             if ($response->failed()) {
                 Log::warning('Could not export traces to Langfuse.', ['status' => $response->status()]);
+
+                // A 400 or 413 is this batch's fault, not Langfuse's health, so the next one still goes.
+                if (! in_array($response->status(), [400, 413], true)) {
+                    $this->pause->pause();
+                }
             }
         } catch (Throwable $exception) {
             // A lost batch is never observable downstream either way, so it must not fail the app.
             Log::warning('Could not export traces to Langfuse.', ['reason' => $exception->getMessage()]);
+            $this->pause->pause();
         }
     }
 }
