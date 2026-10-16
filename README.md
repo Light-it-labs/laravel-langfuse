@@ -2,10 +2,10 @@
 
 ## Connect your app to Light-it's Langfuse
 
-1. **Ask for a Langfuse organization for your product** on Light-it's Langfuse, https://langfuse.lightitlabs.com.
-2. **Get access through Vanta.** Once it is granted, sign in to https://langfuse.lightitlabs.com.
-3. **Create a project and its API keys** in your organization: open the project, then *Settings → API Keys → Create new API keys*.
-4. **Install the package.** It lives in a private repository, so add it to your app's `composer.json`:
+1. Ask for a Langfuse organization for your product on Light-it's Langfuse, https://langfuse.lightitlabs.com.
+2. Request access through Vanta. Once it is granted, sign in to https://langfuse.lightitlabs.com.
+3. In your organization, create a project, then its API keys under *Settings → API Keys → Create new API keys*.
+4. Add the package's private repository to your app's `composer.json` and install it:
 
    ```json
    "repositories": [
@@ -17,8 +17,8 @@
    composer require lightit/laravel-langfuse
    ```
 
-   Composer needs read access to the repository. Locally, your GitHub login is enough (`gh auth login`, or `composer config --global github-oauth.github.com <token>`). In CI, give the job a token that can read it, for example `COMPOSER_AUTH='{"github-oauth":{"github.com":"<token>"}}'`.
-5. **Set the keys** in your app's `.env`:
+   Composer needs read access to the repository. Locally your GitHub login is enough (`gh auth login`, or `composer config --global github-oauth.github.com <token>`). In CI, give the job a token that can read it, for example `COMPOSER_AUTH='{"github-oauth":{"github.com":"<token>"}}'`.
+5. Put the keys in your app's `.env`:
 
    ```dotenv
    LANGFUSE_BASE_URL="https://langfuse.lightitlabs.com"
@@ -27,15 +27,15 @@
    LANGFUSE_TRACING_ENVIRONMENT=production   # or staging, local...
    ```
 
-6. **Run any `laravel/ai` agent.** Its trace shows up in your project. No code changes are needed.
+6. Run any `laravel/ai` agent and its trace shows up in your project. You don't change any code.
 
-Without both keys, tracing is off and a warning is logged, as in Python. Prompts and model answers are not sent unless you turn content capture on; see [Content capture](#content-capture-is-off-by-default-phi).
+If either key is missing, tracing stays off and a warning is logged, as in Python. Prompts and model answers are only sent once you turn on [content capture](#content-capture-is-off-by-default-phi).
 
 ## What it is
 
-Langfuse tracing and prompt management for [`laravel/ai`](https://github.com/laravel/ai). It behaves like the official [Langfuse Python SDK](https://langfuse.com/docs/sdk/python) v5: the same traces, attributes, API and configuration, so a Laravel trace reads in Langfuse exactly as a Python one does. It only differs where PHP or Laravel makes Python's behaviour impossible; those differences are listed below.
+Langfuse tracing and prompt management for [`laravel/ai`](https://github.com/laravel/ai). It behaves like the official [Langfuse Python SDK](https://langfuse.com/docs/sdk/python) v5, with the same traces, attributes, API and configuration, so a Laravel trace reads in Langfuse the way a Python one does. Where PHP or Laravel can't do what Python does, it differs, and [those differences](#differences-from-the-python-sdk) are listed at the end.
 
-Every `laravel/ai` agent call is traced: the agent, one generation per model call (with input, output, usage and cost), and each tool call.
+Each `laravel/ai` agent call produces an agent observation, one generation per model call with its input, output, usage and cost, and one observation per tool call.
 
 Requirements: PHP 8.4+, Laravel 13, `laravel/ai` ^1.2.
 
@@ -43,7 +43,7 @@ Requirements: PHP 8.4+, Laravel 13, `laravel/ai` ^1.2.
 
 ### Content capture is off by default (PHI)
 
-Prompts and model answers can contain patient data, so by default they are not sent. Langfuse still shows each trace's structure (agent, generations, tools), timings, model, tokens, cost and errors, but the input and output of agents, generations and tools are empty. Turn content on only in projects cleared to send it:
+Prompts and model answers can contain patient data, so by default they stay in the app. Langfuse still shows each trace's agent, generations and tools with their timings, model, tokens, cost and errors, but their input and output are empty. Turn content on only in projects cleared to send it:
 
 ```dotenv
 LANGFUSE_CAPTURE_CONTENT=true
@@ -57,11 +57,11 @@ use Lightit\Langfuse\Facades\Langfuse;
 Langfuse::mask(fn (mixed $data): mixed => Redactor::redact($data));
 ```
 
-The mask fails closed: if it throws, the value is replaced instead of sent.
+If the mask throws, the value is replaced, never sent.
 
 ### Other settings
 
-They are read the same way as in the Python SDK. Publish the config file to see them all (`php artisan vendor:publish --tag=langfuse-config`).
+These are read the same way the Python SDK reads them. To see every setting, publish the config file with `php artisan vendor:publish --tag=langfuse-config`.
 
 | Variable | Default | |
 |---|---|---|
@@ -86,11 +86,9 @@ DemoAgent                     agent: prompt, tools, final answer
 └ ...
 ```
 
-- Streaming, failover, queued agents, sub-agents and tool approvals are covered.
-- Generations are named, and record usage keys (`input`, `input_cached_tokens`, `output`, `output_reasoning_tokens`, `total`), as Python's OpenAI integration does, so Langfuse prices them the same way.
-- Queued jobs continue the trace that dispatched them.
-- Octane, queue workers and long-running commands each export their own traces.
-- Tracing never breaks the app: every failure inside the package is logged and swallowed.
+Streaming, failover, queued agents, sub-agents and tool approvals are traced too. Generations are named and record usage keys (`input`, `input_cached_tokens`, `output`, `output_reasoning_tokens`, `total`) as Python's OpenAI integration does, so Langfuse prices them the same way. A queued job continues the trace that dispatched it, and Octane, queue workers and long-running commands each export their own traces.
+
+A failure inside the package is logged and swallowed; it never reaches the app.
 
 ## Your own spans
 
@@ -129,7 +127,7 @@ $prompt = Langfuse::getPrompt('support/system', fallback: 'You support {{product
 $instructions = $prompt->compile(product: 'Acme');
 ```
 
-Prompts are cached in Laravel's cache, refreshed in the background, and retried like Python's. Generations started while a fetched prompt is in use are linked to it in Langfuse; fallbacks are never linked. `createPrompt`, `updatePrompt` and `clearPromptCache` are there too.
+Prompts are kept in Laravel's cache, refreshed in the background and retried like Python's. Generations started while a fetched prompt is in use are linked to it in Langfuse, and a fallback is never linked. `createPrompt`, `updatePrompt` and `clearPromptCache` are available as well.
 
 ## Testing your app
 
@@ -145,21 +143,21 @@ $fake->assertObservation('SupportAgent')
     ->assertNoContentSent();   // the PHI guard
 ```
 
-The fake only swaps the exporter, so listeners, capture, masking and sampling all run for real. What it records has the shape Langfuse reads back.
+The fake only replaces the exporter, so listeners, capture, masking and sampling run as they do in production, and it records observations in the shape Langfuse reads back.
 
 ## Differences from the Python SDK
 
-Kept on purpose, each because PHP or Laravel leaves no other option, or by explicit decision:
+Each of these comes from something PHP or Laravel can't do the Python way, or from an explicit decision:
 
-- **No background thread.** Spans are exported when the request, job or command ends. After a failed export, exports pause for `LANGFUSE_EXPORT_PAUSE_SECONDS`, so a down Langfuse costs one timeout, not one per request.
-- **Open observations are ended for you** when the request or job ends, at level WARNING, since PHP would otherwise lose them.
-- **Closures instead of decorators and context managers.**
-- **The prompt cache is Laravel's cache**, shared across processes, instead of a per-process cache.
-- **Content capture is off by default** (PHI); Python captures by default.
-- **Invalid settings warn and fall back** to their default; Python raises at start-up.
-- **OTLP/JSON** instead of protobuf.
+- PHP has no background thread, so spans are exported when the request, job or command ends. After a failed export, exports pause for `LANGFUSE_EXPORT_PAUSE_SECONDS`, so a Langfuse outage costs one timeout instead of one per request.
+- Observations still open when the request or job ends are closed at level WARNING; otherwise PHP would lose them.
+- Closures stand in for decorators and context managers.
+- The prompt cache is Laravel's cache, shared across processes, where Python keeps one per process.
+- Content capture is off by default because of PHI; Python captures by default.
+- An invalid setting logs a warning and falls back to its default; Python raises at start-up.
+- Spans travel as OTLP/JSON instead of protobuf.
 
-The SDK presents itself to Langfuse as the Python SDK 5.0.2 (scope `langfuse-sdk`), so Langfuse processes its spans, metadata included, exactly as it processes Python's.
+To Langfuse, the package presents itself as the Python SDK 5.0.2 (scope `langfuse-sdk`), so Langfuse processes its spans and metadata the same way it processes Python's.
 
 ## Developing
 
@@ -177,4 +175,4 @@ composer test:e2e
 composer parity      # same scenarios through langfuse==5.0.2 and this package, read back and diffed
 ```
 
-Only use synthetic data in tests and against any Langfuse, never real patient data.
+Use synthetic data in tests and against any Langfuse, never real patient data.
