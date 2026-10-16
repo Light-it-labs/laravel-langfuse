@@ -462,7 +462,6 @@ describe('prompt linking', function (): void {
 
     it('links each generation to the Langfuse prompt the instructions came from', function (): void {
         Cache::flush();
-        Config::set('langfuse.prompts.enabled', true);
         MockClient::global([
             GetPromptRequest::class => MockResponse::make(['name' => 'support-instructions', 'prompt' => 'Managed instructions.', 'version' => 7]),
         ]);

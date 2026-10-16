@@ -16,9 +16,9 @@ use Lightit\Langfuse\Facades\Langfuse;
 use Lightit\Langfuse\LangfusePrompts;
 use Lightit\Langfuse\Prompts\ChatPrompt;
 use Lightit\Langfuse\Prompts\LinkablePrompt;
-use Lightit\Langfuse\Prompts\PromptManagementDisabled;
 use Lightit\Langfuse\Prompts\PromptNotFound;
 use Lightit\Langfuse\Prompts\PromptRequestFailed;
+use Lightit\Langfuse\Prompts\SdkNotInitialized;
 use Lightit\Langfuse\Prompts\TextPrompt;
 use Lightit\Langfuse\Requests\CreatePromptRequest;
 use Lightit\Langfuse\Requests\GetPromptRequest;
@@ -99,8 +99,9 @@ beforeEach(function (): void {
     Cache::flush();
     Context::flush();
     Sleep::fake();
-    Config::set('langfuse.prompts.enabled', true);
     Config::set('langfuse.prompts.label', null);
+    Config::set('langfuse.public_key', 'pk-lf-test');
+    Config::set('langfuse.secret_key', 'sk-lf-test');
 });
 
 afterEach(function (): void {
@@ -416,12 +417,13 @@ describe('falling back', function (): void {
             ->toThrow(InvalidArgumentException::class);
     });
 
-    it('serves the fallback without asking Langfuse while prompt management is disabled', function (): void {
-        Config::set('langfuse.prompts.enabled', false);
+    it('raises Python\'s not-initialized error without a key, even with a fallback, and never asks Langfuse', function (): void {
+        Config::set('langfuse.secret_key', '');
         $mock = mockPrompt(promptPayload());
 
-        expect(prompts()->getPrompt('support/system', fallback: FALLBACK)->isFallback)->toBeTrue()
-            ->and(fn () => prompts()->getPrompt('support/system'))->toThrow(PromptManagementDisabled::class);
+        expect(fn () => prompts()->getPrompt('support/system', fallback: FALLBACK))
+            ->toThrow(SdkNotInitialized::class, 'SDK is not correctly initialized. Check the init logs for more details.')
+            ->and(fn () => prompts()->getPrompt('support/system'))->toThrow(SdkNotInitialized::class);
         $mock->assertSentCount(0);
     });
 });
@@ -546,8 +548,8 @@ describe('resolve(), kept for existing Agents', function (): void {
             ->and(Context::getHidden(LangfusePrompts::CONTEXT_PROMPT_NAME))->toBeNull();
     });
 
-    it('never reaches Langfuse while prompt management is disabled', function (): void {
-        Config::set('langfuse.prompts.enabled', false);
+    it('serves the fallback without reaching Langfuse while a key is missing', function (): void {
+        Config::set('langfuse.secret_key', '');
         $mock = mockPrompt(promptPayload());
 
         expect(prompts()->resolve('support/system', FALLBACK))->toBe(FALLBACK);
@@ -628,8 +630,8 @@ describe('authoring', function (): void {
 });
 
 describe('the shipped default', function (): void {
-    it('ships disabled, so enabling it is always a deliberate act', function (): void {
-        expect(packageConfig()['prompts']['enabled'])->toBeFalse();
+    it('has no switch of its own: like Python, it works whenever the keys are set', function (): void {
+        expect(packageConfig()['prompts'])->not->toHaveKey('enabled');
     });
 
     it('ships no app-wide label, so Langfuse serves production as it does for Python', function (): void {

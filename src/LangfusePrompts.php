@@ -13,15 +13,16 @@ use InvalidArgumentException;
 use Lightit\Langfuse\Prompts\ChatPrompt;
 use Lightit\Langfuse\Prompts\FailedPromptFetches;
 use Lightit\Langfuse\Prompts\PromptCache;
-use Lightit\Langfuse\Prompts\PromptManagementDisabled;
 use Lightit\Langfuse\Prompts\PromptNotFound;
 use Lightit\Langfuse\Prompts\PromptPayload;
 use Lightit\Langfuse\Prompts\PromptQuery;
 use Lightit\Langfuse\Prompts\PromptRequestFailed;
+use Lightit\Langfuse\Prompts\SdkNotInitialized;
 use Lightit\Langfuse\Prompts\TextPrompt;
 use Lightit\Langfuse\Requests\CreatePromptRequest;
 use Lightit\Langfuse\Requests\GetPromptRequest;
 use Lightit\Langfuse\Requests\UpdatePromptVersionRequest;
+use Lightit\Langfuse\Support\LangfuseProject;
 use Lightit\Langfuse\Support\Settings;
 use Saloon\Exceptions\Request\RequestException;
 use Saloon\Http\Request;
@@ -33,9 +34,6 @@ use function Illuminate\Support\defer;
 /**
  * The Python SDK's prompt management: `get_prompt` with its cache, retries and fallback, plus
  * `create_prompt`, `update_prompt` and `clear_prompt_cache`.
- *
- * Unlike tracing, fetching a prompt sits in the request path, so it is gated by
- * `langfuse.prompts.enabled`; switched off, every fetch fails as if Langfuse were down.
  *
  * A prompt Langfuse served is also published to hidden Context, where the agent tracing picks it up
  * after calling an Agent's instructions() and links the run's generations to it: laravel/ai has no
@@ -71,7 +69,8 @@ final class LangfusePrompts
      * @param 'text'|'chat' $type the fallback's type; a fetched prompt keeps the type Langfuse gives it
      * @param string|list<array<string, mixed>>|null $fallback
      *
-     * @throws PromptRequestFailed|PromptManagementDisabled when nothing is cached and there is no fallback
+     * @throws PromptRequestFailed when nothing is cached and there is no fallback
+     * @throws SdkNotInitialized when a key is missing, fallback or not, as in Python
      * @throws InvalidArgumentException on a call Python rejects too
      */
     public function getPrompt(
@@ -84,6 +83,10 @@ final class LangfusePrompts
         int|null $maxRetries = null,
         int|float|null $fetchTimeoutSeconds = null,
     ): TextPrompt|ChatPrompt {
+        if (! LangfuseProject::hasKeys()) {
+            throw SdkNotInitialized::make();
+        }
+
         if ($version !== null && $label !== null) {
             throw new InvalidArgumentException('Cannot specify both version and label at the same time.');
         }
@@ -105,16 +108,14 @@ final class LangfusePrompts
 
         try {
             $prompt = $this->served($query);
-        } catch (PromptRequestFailed|PromptManagementDisabled $exception) {
+        } catch (PromptRequestFailed $exception) {
             if ($fallbackPrompt === null) {
                 $this->unlink();
 
                 throw $exception;
             }
 
-            if ($exception instanceof PromptRequestFailed) {
-                Log::warning("Returning fallback prompt for '{$query->key()}' due to fetch error: {$exception->getMessage()}");
-            }
+            Log::warning("Returning fallback prompt for '{$query->key()}' due to fetch error: {$exception->getMessage()}");
 
             $prompt = $fallbackPrompt;
         }
@@ -230,10 +231,6 @@ final class LangfusePrompts
 
     private function served(PromptQuery $query): TextPrompt|ChatPrompt
     {
-        if (! Settings::flag('langfuse.prompts.enabled', false)) {
-            throw new PromptManagementDisabled("Prompt management is disabled (langfuse.prompts.enabled), so '{$query->key()}' cannot be fetched.");
-        }
-
         $cached = $query->cacheTtlSeconds === 0 ? null : $this->cache->get($query);
 
         if ($cached === null) {

@@ -40,7 +40,6 @@ beforeEach(function (): void {
     Config::set('langfuse.secret_key', $this->api->secretKey());
     Config::set('langfuse.environment', 'e2e');
     Config::set('langfuse.capture_content', true);
-    Config::set('langfuse.prompts.enabled', true);
 
     $this->fake = LangfuseFake::install();
     app()->instance(Exporter::class, new TeeExporter($this->fake, app(HttpExporter::class)));

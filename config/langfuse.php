@@ -66,10 +66,7 @@ return [
         env('OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT'),
         env('OTEL_ATTRIBUTE_COUNT_LIMIT'),
     ],
-    // Prompt management puts Langfuse in the request path, unlike tracing, so it is gated
-    // separately: off, every fetch fails as if Langfuse were down and fallbacks are served.
     'prompts' => [
-        'enabled' => (bool) env('LANGFUSE_PROMPTS_ENABLED', false),
         // Used when a call names neither a version nor a label; unset, Langfuse serves "production".
         'label' => env('LANGFUSE_PROMPTS_LABEL'),
         // The Python SDK's default cache TTL, overridable per call.
