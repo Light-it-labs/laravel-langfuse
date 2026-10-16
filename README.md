@@ -1,5 +1,21 @@
 # lightit/laravel-langfuse
 
+## Set it up with Claude Code
+
+Copy this into Claude Code from your app's repository:
+
+````text
+Add Langfuse tracing to this Laravel app with lightit/laravel-langfuse. The repository is private, so read its README with `gh repo view Light-it-labs/laravel-langfuse` and follow it.
+
+1. Check that the app runs PHP 8.4+, Laravel 13 and laravel/ai ^1.2. If laravel/ai is older, stop and tell me what upgrading would involve before changing anything.
+2. Add the private VCS repository https://github.com/Light-it-labs/laravel-langfuse to composer.json and run `composer require lightit/laravel-langfuse`. If Composer can't read the repository, tell me to run `gh auth login` and stop.
+3. Add LANGFUSE_BASE_URL="https://langfuse.lightitlabs.com", LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY and LANGFUSE_TRACING_ENVIRONMENT to .env.example with empty keys. Never write or ask for real keys: add the same variables to .env empty, and I'll paste the keys there myself.
+4. Leave LANGFUSE_CAPTURE_CONTENT off. Prompts can contain patient data, and only projects cleared for it turn it on.
+5. Find where the app knows the signed-in user and, if there is one, the conversation or session id. Wrap the request in Langfuse::propagateAttributes with userId and sessionId, in a middleware, as the README shows. Use ids, never names or emails.
+6. If the app's tests call agents, show me how Langfuse::fake() and assertNoContentSent() would fit, without changing existing tests.
+7. Run the test suite, then summarize what you changed and what I still have to do: ask for a Langfuse organization for the product, get access through Vanta, and create the project's API keys.
+````
+
 ## Connect your app to Light-it's Langfuse
 
 1. Ask for a Langfuse organization for your product on Light-it's Langfuse, https://langfuse.lightitlabs.com.
