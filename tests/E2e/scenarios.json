@@ -1,0 +1,179 @@
+{
+    "_comment": "Synthetic scenarios replayed by tests/E2e (this package) and tests/E2e/python (the Python SDK). Only fictional data and placeholders.",
+    "scenarios": [
+        {
+            "name": "nested",
+            "root": {
+                "type": "span",
+                "name": "reply-to-ticket",
+                "input": "Where is order [ORDER-1]?",
+                "output": "It ships tomorrow.",
+                "children": [
+                    {
+                        "type": "agent",
+                        "name": "SupportAgent",
+                        "input": "Where is order [ORDER-1]?",
+                        "output": "It ships tomorrow.",
+                        "metadata": {"agent": "SupportAgent", "invocation": "inv-1"},
+                        "children": [
+                            {
+                                "type": "generation",
+                                "name": "step 0",
+                                "model": "gpt-4o",
+                                "input": [{"role": "system", "content": "You are support."}, {"role": "user", "content": "Where is order [ORDER-1]?"}],
+                                "output": {"tool_calls": [{"name": "LookupOrder", "arguments": {"order": "[ORDER-1]"}}]},
+                                "usage_details": {"input": 120, "output": 18},
+                                "metadata": {"step": 0, "finish_reason": "tool_calls"}
+                            },
+                            {
+                                "type": "tool",
+                                "name": "LookupOrder",
+                                "input": {"order": "[ORDER-1]"},
+                                "output": {"status": "packed", "ships": "tomorrow"}
+                            },
+                            {
+                                "type": "generation",
+                                "name": "step 1",
+                                "model": "gpt-4o",
+                                "input": [{"role": "user", "content": "Where is order [ORDER-1]?"}, {"role": "tool", "content": "{\"status\":\"packed\"}"}],
+                                "output": "It ships tomorrow.",
+                                "usage_details": {"input": 160, "output": 9},
+                                "metadata": {"step": 1, "finish_reason": "stop"}
+                            }
+                        ]
+                    }
+                ]
+            }
+        },
+        {
+            "name": "error",
+            "root": {
+                "type": "agent",
+                "name": "FailoverAgent",
+                "input": "Summarise [DOCUMENT].",
+                "error": "All providers failed",
+                "children": [
+                    {
+                        "type": "generation",
+                        "name": "step 0",
+                        "model": "gpt-4o",
+                        "metadata": {"provider": "openai", "failed_over": true},
+                        "error": "HTTP 429 from provider"
+                    },
+                    {
+                        "type": "tool",
+                        "name": "FetchDocument",
+                        "input": {"document": "[DOCUMENT]"},
+                        "error": "Document not found"
+                    },
+                    {
+                        "type": "span",
+                        "name": "degraded",
+                        "level": "WARNING",
+                        "status_message": "Served from cache"
+                    }
+                ]
+            }
+        },
+        {
+            "name": "propagated",
+            "propagate": {
+                "user_id": "user-[PATIENT]",
+                "session_id": "conversation-42",
+                "tags": ["support", "e2e"],
+                "metadata": {"feature": "inbox", "tenant": "acme", "count": 3, "context": {"region": "eu", "tier": "gold"}},
+                "version": "2026.10",
+                "trace_name": "propagated-reply"
+            },
+            "root": {
+                "type": "span",
+                "name": "handle-request",
+                "public": true,
+                "children": [
+                    {"type": "agent", "name": "InboxAgent", "metadata": {"own": "value"}},
+                    {"type": "span", "name": "post-process", "version": "explicit-1"}
+                ]
+            }
+        },
+        {
+            "name": "metadata",
+            "propagate": {
+                "metadata": {"trace_path": "D:\\exports\\[PATIENT]", "trace_flag": true}
+            },
+            "root": {
+                "type": "span",
+                "name": "metadata-matrix",
+                "input": "C:\\Users\\[PATIENT]\\notes.txt",
+                "output": {"path": "C:\\Users\\[PATIENT]", "regex": "\\d+\\s*"},
+                "metadata": {
+                    "string": "hello",
+                    "numeric_string": "42",
+                    "bool_string": "true",
+                    "json_string": "{\"a\":1}",
+                    "int": 5,
+                    "float": 0.5,
+                    "whole_float": 2.0,
+                    "bool": true,
+                    "list": ["a", "b"],
+                    "list_of_objects": [{"k": 1}, {"k": {"deep": 2}}],
+                    "nested": {"a": {"b": [1, 2], "c": "d"}, "gone": null, "empty": {}},
+                    "windows_path": "C:\\Users\\[PATIENT]\\file.txt",
+                    "regex": "\\d+\\.\\w*",
+                    "quote": "say \"hi\"",
+                    "unicode": "ñandú – 日本"
+                }
+            }
+        },
+        {
+            "name": "usage-cost",
+            "root": {
+                "type": "agent",
+                "name": "PricedAgent",
+                "children": [
+                    {
+                        "type": "generation",
+                        "name": "priced",
+                        "model": "gpt-4o",
+                        "model_parameters": {"temperature": 0.2, "max_tokens": 256, "stop": ["END"], "stream": true},
+                        "usage_details": {"input": 1000, "output": 200},
+                        "completion_start": true
+                    },
+                    {
+                        "type": "generation",
+                        "name": "cached",
+                        "model": "gpt-4o-mini",
+                        "usage_details": {"input": 800, "input_cache_read": 200, "output": 50, "output_reasoning": 10}
+                    },
+                    {
+                        "type": "embedding",
+                        "name": "embed",
+                        "model": "text-embedding-3-small",
+                        "usage_details": {"input": 64}
+                    },
+                    {
+                        "type": "generation",
+                        "name": "unknown-model",
+                        "model": "e2e-unpriced-model",
+                        "usage_details": {"input": 10, "output": 5, "total": 99}
+                    }
+                ]
+            }
+        },
+        {
+            "name": "prompt-link",
+            "root": {
+                "type": "agent",
+                "name": "PromptedAgent",
+                "children": [
+                    {
+                        "type": "generation",
+                        "name": "prompted",
+                        "model": "gpt-4o",
+                        "prompt": true,
+                        "usage_details": {"input": 10, "output": 2}
+                    }
+                ]
+            }
+        }
+    ]
+}
