@@ -6,10 +6,12 @@ namespace Lightit\Langfuse;
 
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\ServiceProvider;
 use InvalidArgumentException;
 use Lightit\Langfuse\Export\Exporter;
 use Lightit\Langfuse\Export\HttpExporter;
+use Lightit\Langfuse\Listeners\TraceAgentInvocations;
 use Lightit\Langfuse\Tracing\Masker;
 use Lightit\Langfuse\Tracing\Tracer;
 
@@ -51,5 +53,21 @@ final class LangfuseServiceProvider extends ServiceProvider
         $this->publishes([
             __DIR__ . '/../config/langfuse.php' => config_path('langfuse.php'),
         ], 'langfuse-config');
+
+        $this->traceAgentInvocations();
+    }
+
+    /**
+     * Scoped like the tracer, because the listener holds the runs still in flight. Listening by
+     * class name rather than subscribing an instance resolves it per event, so nothing about
+     * tracing is built until an agent runs.
+     */
+    private function traceAgentInvocations(): void
+    {
+        $this->app->scoped(TraceAgentInvocations::class);
+
+        foreach (TraceAgentInvocations::subscribe() as $event => $method) {
+            Event::listen($event, [TraceAgentInvocations::class, $method]);
+        }
     }
 }
