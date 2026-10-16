@@ -13,7 +13,8 @@ use Laravel\Ai\Responses\Data\Usage;
  * laravel/ai 1.x reports every provider the same way: input and output are totals, and cache
  * reads, cache writes and reasoning are subsets of them, so each subset is taken out of its total
  * to keep it from being billed twice. Python's OpenAI path has no cache-write counter, so writes
- * keep the alias Langfuse prices them by, and only when the provider reports them.
+ * keep the alias Langfuse prices them by, and only when there are some, so an OpenAI call reads
+ * back with exactly Python's keys.
  */
 final readonly class UsageDetails
 {
@@ -23,13 +24,13 @@ final readonly class UsageDetails
     public static function from(Usage $usage): array
     {
         $cacheRead = $usage instanceof TextUsage ? $usage->cacheReadInputTokens ?? 0 : 0;
-        $cacheWrite = $usage instanceof TextUsage ? $usage->cacheWriteInputTokens : null;
+        $cacheWrite = $usage instanceof TextUsage ? $usage->cacheWriteInputTokens ?? 0 : 0;
         $reasoning = $usage instanceof TextUsage ? $usage->reasoningTokens ?? 0 : 0;
 
         return [
-            'input' => max(0, $usage->inputTokens - $cacheRead - ($cacheWrite ?? 0)),
+            'input' => max(0, $usage->inputTokens - $cacheRead - $cacheWrite),
             'input_cached_tokens' => $cacheRead,
-            ...($cacheWrite === null ? [] : ['input_cache_creation' => $cacheWrite]),
+            ...($cacheWrite > 0 ? ['input_cache_creation' => $cacheWrite] : []),
             'output' => max(0, $usage->outputTokens - $reasoning),
             'output_reasoning_tokens' => $reasoning,
             'total' => $usage->inputTokens + $usage->outputTokens,

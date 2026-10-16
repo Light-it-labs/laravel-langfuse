@@ -192,7 +192,7 @@ describe('OpenAI Responses API', function (): void {
         $firstByte = attribute($generation, A::OBSERVATION_COMPLETION_START_TIME);
 
         expect(attribute($generation, A::OBSERVATION_OUTPUT))->toBe([
-            ['type' => 'reasoning', 'id' => 'rs_1', 'summary' => []],
+            ['type' => 'reasoning', 'id' => 'rs_1', 'summary' => [], 'encrypted_content' => 'opaque'],
             answer('In transit.'),
         ])
             ->and(attribute($generation, A::OBSERVATION_INPUT))->toBe([
@@ -289,7 +289,6 @@ describe('native APIs', function (): void {
             ->and(attribute($generation, A::OBSERVATION_USAGE_DETAILS))->toBe([
                 'input' => 50,
                 'input_cached_tokens' => 0,
-                'input_cache_creation' => 0,
                 'output' => 3,
                 'output_reasoning_tokens' => 0,
                 'total' => 53,

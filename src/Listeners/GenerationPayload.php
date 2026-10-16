@@ -340,9 +340,8 @@ final class GenerationPayload
     }
 
     /**
-     * The `output` items of a Responses call, streamed or not, as Python records them, less the
-     * encrypted reasoning laravel/ai asks for to carry state between steps. Null when the step kept
-     * none, as a faked one doesn't.
+     * The `output` items of a Responses call, streamed or not, as Python records them, encrypted
+     * reasoning included. Null when the step kept none, as a faked one doesn't.
      *
      * @return array<array-key, mixed>|null
      */
@@ -355,10 +354,7 @@ final class GenerationPayload
             $items = is_array($output) ? $output : [];
         }
 
-        $items = array_values(array_map(
-            static fn (array $item): array => array_diff_key($item, ['encrypted_content' => true]),
-            array_filter($items, is_array(...)),
-        ));
+        $items = array_values(array_filter($items, is_array(...)));
 
         return match (count($items)) {
             0 => null,

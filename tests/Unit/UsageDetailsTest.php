@@ -36,11 +36,11 @@ describe('usage details', function (): void {
         ]);
     });
 
-    it('keeps zero buckets and the total, as the Python SDK does, and writes only when reported', function (): void {
+    it('keeps Python\'s zero buckets and the total, and cache writes only when there are some', function (): void {
         expect(UsageDetails::from(new TextUsage(inputTokens: 12, outputTokens: 30)))
             ->toBe(['input' => 12, 'input_cached_tokens' => 0, 'output' => 30, 'output_reasoning_tokens' => 0, 'total' => 42])
             ->and(UsageDetails::from(new TextUsage(inputTokens: 12, outputTokens: 30, cacheWriteInputTokens: 0)))
-            ->toHaveKey('input_cache_creation', 0);
+            ->not->toHaveKey('input_cache_creation');
     });
 
     it('accepts plain usage without subsets', function (): void {

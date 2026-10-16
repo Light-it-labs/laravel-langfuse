@@ -167,15 +167,12 @@ describe('model parameters', function (): void {
 });
 
 describe('output', function (): void {
-    it('records the Responses output items, streamed or not, without the encrypted reasoning', function (): void {
+    it('records the Responses output items as given, streamed or not, encrypted reasoning included', function (): void {
         $items = [
             ['type' => 'reasoning', 'id' => 'rs_1', 'summary' => [], 'encrypted_content' => 'opaque'],
             ['type' => 'message', 'role' => 'assistant', 'content' => [['type' => 'output_text', 'text' => 'OK']]],
         ];
-        $recorded = [
-            ['type' => 'reasoning', 'id' => 'rs_1', 'summary' => []],
-            ['type' => 'message', 'role' => 'assistant', 'content' => [['type' => 'output_text', 'text' => 'OK']]],
-        ];
+        $recorded = $items;
 
         expect(GenerationPayload::output(WireApi::Responses, stepResponse('OK', replayBlocks: $items)))->toBe($recorded)
             ->and(GenerationPayload::output(WireApi::Responses, stepResponse('OK', raw: ['object' => 'response', 'output' => $items])))->toBe($recorded)
