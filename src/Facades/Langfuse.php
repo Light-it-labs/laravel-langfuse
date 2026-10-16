@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace Lightit\Langfuse\Facades;
 
 use Illuminate\Support\Facades\Facade;
-use LogicException;
 use Lightit\Langfuse\Langfuse as LangfuseManager;
+use Lightit\Langfuse\Testing\LangfuseFake;
 
 /**
  * @method static mixed observe(string $name, \Closure $callback, \Lightit\Langfuse\Tracing\ObservationType|string $as = \Lightit\Langfuse\Tracing\ObservationType::Span, mixed $input = null, array<string, mixed> $metadata = [], string|null $version = null, string|null $traceId = null, string|null $parentObservationId = null)
@@ -27,22 +27,9 @@ final class Langfuse extends Facade
     /**
      * Swaps the export for an in-memory recorder to assert against, as `Event::fake()` does.
      */
-    public static function fake(): object
+    public static function fake(): LangfuseFake
     {
-        $fake = 'Lightit\\Langfuse\\Testing\\LangfuseFake';
-        $install = [$fake, 'install'];
-
-        if (! class_exists($fake) || ! is_callable($install)) {
-            throw new LogicException('Langfuse::fake() needs ' . $fake . '.');
-        }
-
-        $instance = $install();
-
-        if (! is_object($instance)) {
-            throw new LogicException($fake . '::install() must return the fake.');
-        }
-
-        return $instance;
+        return LangfuseFake::install();
     }
 
     protected static function getFacadeAccessor(): string
