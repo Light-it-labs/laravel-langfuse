@@ -456,10 +456,19 @@ describe('fetching', function (): void {
 
         $mock->assertSentCount(3);
         Sleep::assertSequence([Sleep::for(1)->second(), Sleep::for(1)->second()]);
-    })->with([500, 404, 401, 503]);
+    })->with([404, 401, 400]);
+
+    it('retries a 5xx inside each attempt too, as Python\'s API client does under get_prompt', function (): void {
+        $mock = mockPrompt(['message' => 'unavailable'], 503);
+
+        prompts()->getPrompt('support/system', fallback: FALLBACK);
+
+        // Three attempts of get_prompt's constant backoff, each one the API client's three tries.
+        $mock->assertSentCount(9);
+    });
 
     it('clamps maxRetries to 0..4', function (int $maxRetries, int $attempts): void {
-        $mock = mockPrompt(['message' => 'failure'], 503);
+        $mock = mockPrompt(['message' => 'failure'], 401);
 
         prompts()->getPrompt('support/system', fallback: FALLBACK, maxRetries: $maxRetries);
 
@@ -467,7 +476,7 @@ describe('fetching', function (): void {
     })->with([[0, 1], [-1, 1], [4, 5], [10, 5]]);
 
     it('asks a failing Langfuse once per unit of work, however many times instructions() runs', function (): void {
-        $mock = mockPrompt(['message' => 'unavailable'], 503);
+        $mock = mockPrompt(['message' => 'unauthorized'], 401);
 
         app(LangfusePrompts::class)->resolve('support/system', FALLBACK);
         $second = app(LangfusePrompts::class)->resolve('support/system', FALLBACK);
@@ -477,7 +486,7 @@ describe('fetching', function (): void {
     });
 
     it('asks again in the next unit of work', function (): void {
-        $mock = mockPrompt(['message' => 'unavailable'], 503);
+        $mock = mockPrompt(['message' => 'unauthorized'], 401);
 
         prompts()->resolve('support/system', FALLBACK);
         app()->forgetScopedInstances();

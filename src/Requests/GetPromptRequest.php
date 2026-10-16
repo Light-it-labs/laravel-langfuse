@@ -12,14 +12,13 @@ use Saloon\Traits\Plugins\HasTimeout;
 use Saloon\Traits\Request\HasConnector;
 
 /**
- * One attempt only: `LangfusePrompts` retries on its own, as the Python SDK does around this call.
+ * Retried by the connector as Python's API client retries it; `LangfusePrompts` retries the whole
+ * fetch again around that, as Python's `get_prompt` does.
  */
 final class GetPromptRequest extends Request
 {
     use HasConnector;
     use HasTimeout;
-
-    public int|null $tries = 1;
 
     protected string $connector = LangfuseConnector::class;
 
