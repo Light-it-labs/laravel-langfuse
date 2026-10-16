@@ -42,3 +42,15 @@ The pilot runs `../laravel-langfuse-pilot` against `docker/langfuse` (4.59.0). E
 | 20 | Differential parity with the Python SDK ([oracle](14-python-parity-test-oracle.md)) | The same synthetic manual scenario run through both SDKs reads back identically, after normalising ids, timestamps and SDK identity. |
 
 **Exit criterion:** all 20 pass on one run, recorded in the pilot's README with trace URLs. lightranet's migration starts only after that.
+
+## Production-readiness checks (2026-10-16, branch `laravel-ai-v1`)
+
+| Check | Result |
+|---|---|
+| laravel/ai 1.x | The package targets `^1.2`; the event lifecycle is unchanged from 0.11.2 (probe), and usage moved to `TextUsage`. 176 → 192 tests pass on 1.2.3. |
+| Slow Langfuse (30 s hang, 5 s timeout) | Before: +5 s per command, queue job and Octane request. Added an export pause: 5.2 s for the first command, then 0.2 s each ([ticket 10](10-export-and-runtime-lifecycle.md) E13). |
+| Fault injection | Exporter, mask, cache and a tool definition all throwing at once: every flow returns exactly what it returns untraced, and the broken parts are proven exercised. Found and fixed: garbage settings silently switched tracing off. |
+| Soak: one queue worker, 2,000 traced jobs | 2,000/2,000 traces exported. Memory slope is 3,201 B/job traced and untraced alike: it comes from laravel/ai's fake, the SDK adds none. |
+| Soak: one Octane worker, 2,000 requests | 2,000/2,000 traces with the right `user.id`. Memory flat (8.03 MB traced, 7.27 MB untraced). |
+| Latest Langfuse (4.62.0) | E2e 12/12 and `composer parity` 0 unexpected differences. |
+| More real models | Pending: the 1Password note holds one Azure deployment (gpt-4o-mini), and probing others needs the user to approve 1Password. |
