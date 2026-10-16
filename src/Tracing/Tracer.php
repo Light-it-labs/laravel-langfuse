@@ -1,0 +1,409 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Lightit\Langfuse\Tracing;
+
+use Closure;
+use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\Log;
+use Lightit\Langfuse\Export\Exporter;
+use Lightit\Langfuse\Otel\OtelIds;
+use Lightit\Langfuse\Otel\OtelSpan;
+use Lightit\Langfuse\Otel\OtelTimestamp;
+use Throwable;
+
+/**
+ * The core of the package, standing in for the Python SDK's client plus OpenTelemetry's context.
+ * PHP has no context propagation, so the tracer keeps it explicitly:
+ *
+ * - a stack of active observations: a new observation nests under the top one, and with an empty
+ *   stack it starts its own trace, which is how the Python SDK behaves with and without an active
+ *   span;
+ * - the propagated trace attributes in force, stamped on every observation started under them;
+ * - every open observation, so the end of a request can deal with work that never finished;
+ * - a buffer of ended observations, rendered as spans, waiting for `flush()`.
+ *
+ * It is scoped, so each HTTP request, queue job and Octane request starts clean. Every entry point
+ * is self-guarding: tracing must never fail or alter the work it describes.
+ */
+final class Tracer
+{
+    /** @var list<Observation> */
+    private array $stack = [];
+
+    /** @var array<string, Observation> */
+    private array $open = [];
+
+    /** @var list<OtelSpan> */
+    private array $buffer = [];
+
+    private PropagatedAttributes $propagation;
+
+    /** @var array<string, Observation> */
+    private array $reserved = [];
+
+    public function __construct(
+        private readonly Exporter $exporter,
+        private readonly Masker $masker,
+    ) {
+        $this->propagation = PropagatedAttributes::none();
+    }
+
+    /**
+     * Python parity: tracing is on unless switched off, and off whenever a key is missing, because
+     * nothing could be accepted without them.
+     */
+    public function isEnabled(): bool
+    {
+        return Config::boolean('langfuse.tracing_enabled')
+            && Config::string('langfuse.public_key') !== ''
+            && Config::string('langfuse.secret_key') !== '';
+    }
+
+    /**
+     * Whether automatically captured content (agent messages, a wrapper's return value) is recorded.
+     * Off by default because prompts can carry PHI; values a developer passes explicitly are always
+     * recorded, as in the Python SDK.
+     */
+    public function capturesContent(): bool
+    {
+        return Config::boolean('langfuse.capture_content');
+    }
+
+    /**
+     * Starts an observation. Its parent is, in order: the explicit `traceId`/`parentObservationId`
+     * (joining a trace started elsewhere), the given parent, or the current observation. With none
+     * of them it opens a new trace. The observation doesn't become current; see `activate()`.
+     *
+     * @param array<string, mixed>|null $metadata
+     * @param array<string, mixed>|null $modelParameters
+     */
+    public function startObservation(
+        string $name,
+        ObservationType $as = ObservationType::Span,
+        Observation|null $parent = null,
+        string|null $traceId = null,
+        string|null $parentObservationId = null,
+        mixed $input = null,
+        array|null $metadata = null,
+        string|null $version = null,
+        string|null $model = null,
+        array|null $modelParameters = null,
+        string|null $promptName = null,
+        int|null $promptVersion = null,
+        OtelTimestamp|null $startTime = null,
+    ): Observation {
+        try {
+            [$traceId, $parentId] = $this->placement($parent, $traceId, $parentObservationId);
+
+            $observation = new Observation(
+                tracer: $this,
+                id: OtelIds::spanId(),
+                traceId: $traceId,
+                parentId: $parentId,
+                name: $name,
+                type: $as,
+                recording: $this->isEnabled() && Sampler::keeps($traceId, $this->sampleRate()),
+                startTime: $startTime ?? OtelTimestamp::now(),
+                propagated: $this->inheritedPropagation($parent, $traceId, $parentId),
+            );
+
+            if ($observation->recording) {
+                $this->open[$observation->id] = $observation;
+
+                $observation->update(
+                    input: $input,
+                    metadata: $metadata,
+                    version: $version,
+                    model: $model,
+                    modelParameters: $modelParameters,
+                    promptName: $promptName,
+                    promptVersion: $promptVersion,
+                );
+            }
+
+            return $observation;
+        } catch (Throwable $exception) {
+            $this->report($exception);
+
+            return $this->detached($name, $as);
+        }
+    }
+
+    /**
+     * An `event`: a point in time rather than a span, so it starts and ends at once.
+     *
+     * @param array<string, mixed>|null $metadata
+     */
+    public function event(
+        string $name,
+        mixed $input = null,
+        mixed $output = null,
+        array|null $metadata = null,
+        ObservationLevel|null $level = null,
+        string|null $statusMessage = null,
+    ): Observation {
+        $now = OtelTimestamp::now();
+        $event = $this->startObservation($name, ObservationType::Event, input: $input, metadata: $metadata, startTime: $now);
+        $event->update(output: $output, level: $level, statusMessage: $statusMessage);
+        $event->end($now);
+
+        return $event;
+    }
+
+    public function current(): Observation|null
+    {
+        return $this->stack === [] ? null : $this->stack[array_key_last($this->stack)];
+    }
+
+    public function currentTraceId(): string|null
+    {
+        return $this->current()?->traceId;
+    }
+
+    public function currentObservationId(): string|null
+    {
+        return $this->current()?->id;
+    }
+
+    /**
+     * Makes the observation current, so observations started from here on nest under it.
+     */
+    public function activate(Observation $observation): void
+    {
+        $this->stack[] = $observation;
+    }
+
+    /**
+     * Stops the observation being current wherever it sits in the stack, so a caller that ends work
+     * out of order can't leave a stale parent behind.
+     */
+    public function deactivate(Observation $observation): void
+    {
+        $this->stack = array_values(array_filter(
+            $this->stack,
+            static fn (Observation $active): bool => $active !== $observation,
+        ));
+    }
+
+    /**
+     * @template TReturn
+     *
+     * @param Closure(): TReturn $callback
+     *
+     * @return TReturn
+     */
+    public function withActive(Observation $observation, Closure $callback): mixed
+    {
+        $this->activate($observation);
+
+        try {
+            return $callback();
+        } finally {
+            $this->deactivate($observation);
+        }
+    }
+
+    public function propagation(): PropagatedAttributes
+    {
+        return $this->propagation;
+    }
+
+    /**
+     * The Python SDK's `propagate_attributes`: stamps the attributes on the current observation and
+     * on every observation started while the callback runs, refining any outer scope.
+     *
+     * @template TReturn
+     *
+     * @param Closure(): TReturn $callback
+     *
+     * @return TReturn
+     */
+    public function propagate(PropagatedAttributes $attributes, Closure $callback): mixed
+    {
+        $previous = $this->propagation;
+
+        $this->current()?->propagate($attributes);
+        $this->propagation = $previous->merge($attributes);
+
+        try {
+            return $callback();
+        } finally {
+            $this->propagation = $previous;
+        }
+    }
+
+    /**
+     * Holds a parent for work that will start later, outside the code that knows the parent: a
+     * stream returned from a wrapper is iterated after the wrapper's closure has returned, so its
+     * agent observation must still find the wrapper by the invocation id it carries.
+     */
+    public function reserveParent(string $key, Observation $parent): void
+    {
+        $this->reserved[$key] = $parent;
+    }
+
+    public function claimReservedParent(string $key): Observation|null
+    {
+        $parent = $this->reserved[$key] ?? null;
+        unset($this->reserved[$key]);
+
+        return $parent;
+    }
+
+    /**
+     * Observations started and not yet ended, oldest first.
+     *
+     * @return list<Observation>
+     */
+    public function openObservations(): array
+    {
+        return array_values($this->open);
+    }
+
+    public function bufferedCount(): int
+    {
+        return count($this->buffer);
+    }
+
+    /**
+     * Sends every ended observation buffered so far, synchronously. Open observations aren't sent,
+     * as in the Python SDK; they go out once they end.
+     */
+    public function flush(): void
+    {
+        if ($this->buffer === []) {
+            return;
+        }
+
+        $spans = $this->buffer;
+        $this->buffer = [];
+
+        try {
+            $this->exporter->export($spans);
+        } catch (Throwable $exception) {
+            $this->report($exception);
+        }
+    }
+
+    /**
+     * @internal Called by `Observation::end()`.
+     */
+    public function ended(Observation $observation): void
+    {
+        unset($this->open[$observation->id]);
+        $this->deactivate($observation);
+
+        if (! $observation->recording) {
+            return;
+        }
+
+        try {
+            $this->buffer[] = $this->encoder()->encode($observation);
+        } catch (Throwable $exception) {
+            $this->report($exception);
+        }
+    }
+
+    /**
+     * @internal Used by `Observation` to mask content as it is written.
+     */
+    public function masker(): Masker
+    {
+        return $this->masker;
+    }
+
+    /**
+     * @return array{0: string, 1: string|null}
+     */
+    private function placement(Observation|null $parent, string|null $traceId, string|null $parentObservationId): array
+    {
+        if ($traceId !== null) {
+            if (OtelIds::isTraceId($traceId)) {
+                $parentId = $parentObservationId !== null && OtelIds::isSpanId($parentObservationId)
+                    ? $parentObservationId
+                    : null;
+
+                return [$traceId, $parentId];
+            }
+
+            Log::warning('Ignored an invalid Langfuse trace id; the observation starts its own trace.');
+        }
+
+        $parent ??= $this->current();
+
+        return $parent === null ? [OtelIds::traceId(), null] : [$parent->traceId, $parent->id];
+    }
+
+    /**
+     * A child inherits its parent's trace attributes as well as the scope in force, so work that
+     * resumes after the scope has closed (a deferred stream, say) still carries them.
+     */
+    private function inheritedPropagation(Observation|null $parent, string $traceId, string|null $parentId): PropagatedAttributes
+    {
+        $parent ??= $this->current();
+
+        if ($parent === null || $parent->traceId !== $traceId || $parent->id !== $parentId) {
+            return $this->propagation;
+        }
+
+        return $parent->propagated->merge($this->propagation);
+    }
+
+    /**
+     * A non-recording stand-in, so a caller holding the result never has to handle a failure.
+     */
+    private function detached(string $name, ObservationType $as): Observation
+    {
+        return new Observation(
+            tracer: $this,
+            id: str_repeat('0', 16),
+            traceId: str_repeat('0', 32),
+            parentId: null,
+            name: $name,
+            type: $as,
+            recording: false,
+            startTime: OtelTimestamp::now(),
+            propagated: PropagatedAttributes::none(),
+        );
+    }
+
+    private function sampleRate(): float
+    {
+        return Config::float('langfuse.sample_rate');
+    }
+
+    private function encoder(): SpanEncoder
+    {
+        $release = Config::get('langfuse.release');
+
+        return new SpanEncoder(
+            environment: $this->environment(),
+            release: is_string($release) && $release !== '' ? $release : null,
+        );
+    }
+
+    /**
+     * `LANGFUSE_TRACING_ENVIRONMENT`, else the app's environment when Langfuse would accept it;
+     * otherwise none, and Langfuse files the trace under its own "default".
+     */
+    private function environment(): string|null
+    {
+        $configured = Config::get('langfuse.environment');
+        $environment = is_string($configured) && $configured !== '' ? $configured : Config::get('app.env');
+
+        if (! is_string($environment)) {
+            return null;
+        }
+
+        $environment = strtolower($environment);
+
+        return PropagatedAttributes::isValidEnvironment($environment) ? $environment : null;
+    }
+
+    private function report(Throwable $exception): void
+    {
+        Log::warning('Langfuse tracing failed.', ['reason' => $exception->getMessage()]);
+    }
+}

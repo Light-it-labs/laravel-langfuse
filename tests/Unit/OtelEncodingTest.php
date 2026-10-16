@@ -22,6 +22,17 @@ describe('OTLP identifiers', function (): void {
     it('does not repeat ids', function (): void {
         expect(OtelIds::traceId())->not->toBe(OtelIds::traceId());
     });
+
+    it('derives a seeded trace id exactly as the Python SDK does', function (): void {
+        // hashlib.sha256(b'order-A-1001').digest()[:16].hex()
+        expect(OtelIds::traceIdFromSeed('order-A-1001'))->toBe('778dab4112683ffb976dfff1d7f333c9');
+    });
+
+    it('rejects ids Langfuse would store as garbage', function (): void {
+        expect(OtelIds::isTraceId(str_repeat('0', 32)))->toBeFalse()
+            ->and(OtelIds::isTraceId('4BF92F3577B34DA6A3CE929D0E0E4736'))->toBeFalse()
+            ->and(OtelIds::isSpanId('00f067aa0ba902b7'))->toBeTrue();
+    });
 });
 
 describe('OTLP timestamps', function (): void {
@@ -36,6 +47,13 @@ describe('OTLP timestamps', function (): void {
 
     it('keeps full nanosecond width so the value survives BigInt parsing', function (): void {
         expect(strlen(OtelTimestamp::now()->toNanoString()))->toBe(19);
+    });
+
+    it('parses back from its nanosecond string and renders ISO 8601 in UTC', function (): void {
+        $timestamp = OtelTimestamp::fromNanoString('1789689601500000123');
+
+        expect($timestamp->toNanoString())->toBe('1789689601500000123')
+            ->and($timestamp->toIso8601())->toBe('2026-09-18T00:00:01.500000Z');
     });
 
     it('survives a json round trip as a string', function (): void {
@@ -134,6 +152,10 @@ describe('OTLP payload envelope', function (): void {
             ->and($payload['resourceSpans'][0]['scopeSpans'][0]['spans'])->toHaveCount(1)
             ->and($payload['resourceSpans'][0]['resource']['attributes'][0])
             ->toBe(['key' => 'service.name', 'value' => ['stringValue' => 'example-app']]);
+
+        expect($payload['resourceSpans'][0]['scopeSpans'][0]['scope']['name'])
+            ->toBe('lightit.laravel-langfuse')
+            ->not->toStartWith('langfuse-sdk');
 
         expect((string) json_encode($payload))
             ->not->toContain('resource_spans')

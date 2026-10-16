@@ -33,6 +33,21 @@ final readonly class OtelTimestamp
         );
     }
 
+    public static function fromNanoString(string $nanoseconds): self
+    {
+        $padded = str_pad(ltrim($nanoseconds, '0'), 10, '0', STR_PAD_LEFT);
+
+        return new self((int) substr($padded, 0, -9), (int) substr($padded, -9));
+    }
+
+    /**
+     * Microsecond precision, the most a JavaScript Date or Python datetime on the reading side keeps.
+     */
+    public function toIso8601(): string
+    {
+        return gmdate('Y-m-d\TH:i:s', $this->seconds) . sprintf('.%06dZ', intdiv($this->nanoseconds, 1000));
+    }
+
     public function toNanoString(): string
     {
         return sprintf('%d%09d', $this->seconds, $this->nanoseconds);

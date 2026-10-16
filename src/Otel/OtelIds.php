@@ -26,6 +26,25 @@ final readonly class OtelIds
     }
 
     /**
+     * The Python SDK's `create_trace_id(seed=...)`: the first 16 bytes of the seed's SHA-256, so an
+     * external id (a request id, a ticket number) always maps to the same trace in both SDKs.
+     */
+    public static function traceIdFromSeed(string $seed): string
+    {
+        return substr(hash('sha256', $seed), 0, self::TRACE_ID_BYTES * 2);
+    }
+
+    public static function isTraceId(string $id): bool
+    {
+        return preg_match('/^[0-9a-f]{32}$/', $id) === 1 && $id !== str_repeat('0', 32);
+    }
+
+    public static function isSpanId(string $id): bool
+    {
+        return preg_match('/^[0-9a-f]{16}$/', $id) === 1 && $id !== str_repeat('0', 16);
+    }
+
+    /**
      * @throws RandomException
      */
     public static function spanId(): string

@@ -3,14 +3,30 @@
 declare(strict_types=1);
 
 return [
-    'enabled' => (bool) env('LANGFUSE_ENABLED', false),
+    // As in the Python SDK, tracing is on unless switched off, and off anyway while either key is
+    // missing.
+    'tracing_enabled' => (bool) env('LANGFUSE_TRACING_ENABLED', true),
     'host' => env('LANGFUSE_HOST', 'https://langfuse.lightitlabs.com'),
     'public_key' => env('LANGFUSE_PUBLIC_KEY', ''),
     'secret_key' => env('LANGFUSE_SECRET_KEY', ''),
+    // Null falls back to APP_ENV when Langfuse accepts it (lowercase letters, digits, - and _).
+    'environment' => env('LANGFUSE_TRACING_ENVIRONMENT'),
+    'release' => env('LANGFUSE_RELEASE'),
+    // Per trace and deterministic from the trace id, so every part of a trace shares the verdict.
+    'sample_rate' => (float) env('LANGFUSE_SAMPLE_RATE', 1.0),
     // Prompts and completions can carry PHI, so sending them is opt-in per project; off still
-    // traces timings, tokens and errors.
+    // traces structure, timings, tokens, cost and errors.
     'capture_content' => (bool) env('LANGFUSE_CAPTURE_CONTENT', false),
+    // An invokable class run over every observation's input, output and metadata before it is
+    // recorded; Langfuse::mask() registers a closure instead.
+    'mask' => null,
+    // "deferred" sends after the response (or at the end of a job or command); "queue" hands each
+    // batch to ExportTracesJob.
+    'export' => env('LANGFUSE_EXPORT', 'deferred'),
     'queue' => env('LANGFUSE_QUEUE', 'default'),
+    'flush_at' => (int) env('LANGFUSE_FLUSH_AT', 512),
+    'flush_interval' => (float) env('LANGFUSE_FLUSH_INTERVAL', 5),
+    'timeout' => (int) env('LANGFUSE_TIMEOUT', 5),
     // Prompt management puts Langfuse in the request path, unlike tracing, so it is gated
     // separately: off means Agents use the instructions compiled into the build.
     'prompts' => [

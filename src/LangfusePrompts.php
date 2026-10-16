@@ -20,7 +20,7 @@ use Throwable;
  * safety net: a Langfuse outage must cost the call its prompt version, never its ability to run.
  *
  * A resolved version is published to Context rather than returned, because the consumer that needs
- * it is `LangfuseTracer`, which reads it as a side effect of calling the Agent's instructions().
+ * it is the agent tracing, which reads it as a side effect of calling the Agent's instructions().
  *
  * Each outcome is kept for the life of the instance because the tracer and laravel/ai both call
  * instructions() on the same Agent, and with a cold cache during an outage every call would

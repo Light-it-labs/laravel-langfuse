@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Lightit\Langfuse\Requests;
 
 use Lightit\Langfuse\LangfuseConnector;
+use Lightit\Langfuse\Otel\OtelTracePayload;
 use Saloon\Contracts\Body\HasBody;
 use Saloon\Enums\Method;
 use Saloon\Http\Request;
@@ -36,13 +37,18 @@ final class ExportTracesRequest extends Request implements HasBody
 
     /**
      * Langfuse requires a direct exporter to declare the ingestion version it speaks; without it
-     * the request is not routed to the real-time v4 write path.
+     * the request is not routed to the real-time v4 write path. The SDK headers mirror what the
+     * official SDKs send, under this package's own name.
      *
      * @return array<string, string>
      */
     protected function defaultHeaders(): array
     {
-        return ['x-langfuse-ingestion-version' => self::INGESTION_VERSION];
+        return [
+            'x-langfuse-ingestion-version' => self::INGESTION_VERSION,
+            'x-langfuse-sdk-name' => OtelTracePayload::SDK_NAME,
+            'x-langfuse-sdk-version' => OtelTracePayload::sdkVersion(),
+        ];
     }
 
     /**

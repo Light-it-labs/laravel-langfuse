@@ -4,9 +4,14 @@ declare(strict_types=1);
 
 namespace Lightit\Langfuse;
 
-use Illuminate\Support\Facades\Event;
+use Illuminate\Contracts\Foundation\Application;
+use Illuminate\Support\Facades\Config;
 use Illuminate\Support\ServiceProvider;
-use Lightit\Langfuse\Listeners\TraceAgentPrompts;
+use InvalidArgumentException;
+use Lightit\Langfuse\Export\Exporter;
+use Lightit\Langfuse\Export\HttpExporter;
+use Lightit\Langfuse\Tracing\Masker;
+use Lightit\Langfuse\Tracing\Tracer;
 
 final class LangfuseServiceProvider extends ServiceProvider
 {
@@ -14,9 +19,31 @@ final class LangfuseServiceProvider extends ServiceProvider
     {
         $this->mergeConfigFrom(__DIR__ . '/../config/langfuse.php', 'langfuse');
 
-        // The tracer collects spans per request; a queue worker's long-lived container would
-        // otherwise leak them into the next job.
-        $this->app->scoped(LangfuseTracer::class);
+        // A singleton, so a mask registered at boot outlives the per-request tracer.
+        $this->app->singleton(Masker::class, static function (Application $app): Masker {
+            $masker = new Masker();
+            $mask = Config::get('langfuse.mask');
+
+            if (is_string($mask) && $mask !== '') {
+                $masker->using(static function (mixed $data) use ($app, $mask): mixed {
+                    $instance = $app->make($mask);
+
+                    if (! is_callable($instance)) {
+                        throw new InvalidArgumentException("The Langfuse mask [{$mask}] is not invokable.");
+                    }
+
+                    return $instance($data);
+                });
+            }
+
+            return $masker;
+        });
+
+        $this->app->bind(Exporter::class, HttpExporter::class);
+
+        // The tracer holds one request's observations; a queue worker's or Octane's long-lived
+        // container would otherwise leak them into the next unit of work.
+        $this->app->scoped(Tracer::class);
     }
 
     public function boot(): void
@@ -24,7 +51,5 @@ final class LangfuseServiceProvider extends ServiceProvider
         $this->publishes([
             __DIR__ . '/../config/langfuse.php' => config_path('langfuse.php'),
         ], 'langfuse-config');
-
-        Event::subscribe(TraceAgentPrompts::class);
     }
 }
