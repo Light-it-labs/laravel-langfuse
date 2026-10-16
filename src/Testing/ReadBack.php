@@ -57,6 +57,30 @@ final readonly class ReadBack
     }
 
     /**
+     * The bare `langfuse.observation.metadata` attribute as Langfuse spreads it into keys: a JSON
+     * list or map gives one key per entry, a null entry reading back as an empty string; anything
+     * else is dropped.
+     *
+     * @return array<string, string> the raw JSON of each key, as `metadata()` takes it
+     */
+    public static function wholeMetadata(mixed $value): array
+    {
+        $decoded = is_string($value) ? json_decode($value, true) : null;
+
+        if (! is_array($decoded)) {
+            return [];
+        }
+
+        $keys = [];
+
+        foreach ($decoded as $key => $item) {
+            $keys[(string) $key] = (string) json_encode($item ?? '', JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
+        }
+
+        return $keys;
+    }
+
+    /**
      * Model parameters read back with strings and numbers as sent and anything else (a list, a
      * map, a boolean) re-encoded as a JSON string.
      *

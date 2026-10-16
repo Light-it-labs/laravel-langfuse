@@ -15,7 +15,8 @@ use Saloon\Traits\Plugins\HasTimeout;
 use Saloon\Traits\Request\HasConnector;
 
 /**
- * One OTLP/JSON batch, gzipped as the Python SDK sends it by default.
+ * One OTLP/JSON batch, gzipped unless `langfuse.otel_compression` says "none", as the Python SDK
+ * sends it.
  */
 final class ExportTracesRequest extends Request implements HasBody
 {
@@ -42,9 +43,13 @@ final class ExportTracesRequest extends Request implements HasBody
     {
     }
 
+    public const DEFAULT_PATH = '/api/public/otel/v1/traces';
+
     public function resolveEndpoint(): string
     {
-        return '/api/public/otel/v1/traces';
+        $path = Settings::text('langfuse.otel_traces_export_path');
+
+        return $path === '' ? self::DEFAULT_PATH : '/' . ltrim($path, '/');
     }
 
     /**
@@ -72,24 +77,37 @@ final class ExportTracesRequest extends Request implements HasBody
     /**
      * Langfuse requires a direct exporter to declare the ingestion version it speaks; without it
      * the request is not routed to the real-time v4 write path. The SDK headers mirror what the
-     * official SDKs send, under this package's own name.
+     * official SDKs send, under this package's own name. `langfuse.additional_headers` replaces any
+     * of them, whatever its case.
      *
      * @return array<string, string>
      */
     protected function defaultHeaders(): array
     {
-        return [
+        $headers = [
             'Content-Type' => 'application/json',
-            'Content-Encoding' => 'gzip',
-            'x-langfuse-ingestion-version' => self::INGESTION_VERSION,
             'x-langfuse-sdk-name' => OtelTracePayload::SDK_NAME,
             'x-langfuse-sdk-version' => OtelTracePayload::sdkVersion(),
+            'x-langfuse-public-key' => Settings::text('langfuse.public_key'),
+            'x-langfuse-ingestion-version' => self::INGESTION_VERSION,
         ];
+
+        if (Settings::gzip()) {
+            $headers['Content-Encoding'] = 'gzip';
+        }
+
+        return LangfuseConnector::withAdditionalHeaders($headers);
     }
 
     protected function defaultBody(): string
     {
-        $body = gzencode(json_encode($this->payload, JSON_THROW_ON_ERROR));
+        $json = json_encode($this->payload, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
+
+        if (! Settings::gzip()) {
+            return $json;
+        }
+
+        $body = gzencode($json);
 
         return $body === false ? '' : $body;
     }

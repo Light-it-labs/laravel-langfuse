@@ -7,6 +7,7 @@ namespace Lightit\Langfuse\Export;
 use Illuminate\Support\Facades\Log;
 use Lightit\Langfuse\LangfuseConnector;
 use Lightit\Langfuse\Requests\ExportTracesRequest;
+use Lightit\Langfuse\Support\Settings;
 use Throwable;
 
 /**
@@ -18,7 +19,7 @@ final readonly class HttpExporter implements Exporter
     public function __construct(
         private LangfuseConnector $connector,
         private ExportPause $pause,
-        private int $maxRequestBytes = OtlpBatches::MAX_REQUEST_BYTES,
+        private int|null $maxRequestBytes = null,
     ) {
     }
 
@@ -36,6 +37,10 @@ final readonly class HttpExporter implements Exporter
             Log::warning('Could not export traces to Langfuse.', ['reason' => $exception->getMessage()]);
 
             return;
+        }
+
+        foreach ($spans as $span) {
+            Settings::debug('Langfuse span queued for export.', $span->describe());
         }
 
         foreach ($payloads as $payload) {
@@ -59,6 +64,8 @@ final readonly class HttpExporter implements Exporter
 
         try {
             $response = $this->connector->send(new ExportTracesRequest($payload));
+
+            Settings::debug('Langfuse export sent.', ['status' => $response->status()]);
 
             if ($response->failed()) {
                 Log::warning('Could not export traces to Langfuse.', ['status' => $response->status()]);

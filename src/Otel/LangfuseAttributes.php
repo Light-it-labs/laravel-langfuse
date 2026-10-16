@@ -29,6 +29,11 @@ final readonly class LangfuseAttributes
      */
     public const OBSERVATION_METADATA_PREFIX = 'langfuse.observation.metadata.';
 
+    /**
+     * Metadata that isn't a map (a list, a string, a number) goes whole under the bare key.
+     */
+    public const OBSERVATION_METADATA = 'langfuse.observation.metadata';
+
     public const OBSERVATION_MODEL_NAME = 'langfuse.observation.model.name';
 
     public const OBSERVATION_MODEL_PARAMETERS = 'langfuse.observation.model.parameters';
@@ -56,6 +61,17 @@ final readonly class LangfuseAttributes
     public const TRACE_PUBLIC = 'langfuse.trace.public';
 
     public const TRACE_METADATA_PREFIX = 'langfuse.trace.metadata.';
+
+    /**
+     * Makes an observation placed with an explicit trace id the root of its trace, even under a
+     * parent Langfuse may never receive.
+     */
+    public const AS_ROOT = 'langfuse.internal.as_root';
+
+    /**
+     * The topmost observation this app exports for its part of the trace.
+     */
+    public const IS_APP_ROOT = 'langfuse.internal.is_app_root';
 
     public const USER_ID = 'user.id';
 

@@ -25,6 +25,11 @@ final class Observation
 
     public private(set) ObservationLevel $level = ObservationLevel::Default;
 
+    /**
+     * Whether a level was ever given, so an explicit DEFAULT is sent as the Python SDK sends it.
+     */
+    public private(set) bool $levelSet = false;
+
     public private(set) string|null $statusMessage = null;
 
     public private(set) string|null $version = null;
@@ -73,6 +78,10 @@ final class Observation
         public readonly bool $recording,
         public readonly OtelTimestamp $startTime,
         PropagatedAttributes $propagated,
+        /**
+         * Placed by an explicit trace id, the Python SDK's `trace_context`: the root of its trace.
+         */
+        public readonly bool $asRoot = false,
     ) {
         $this->propagated = $propagated;
     }
@@ -117,11 +126,11 @@ final class Observation
         }
 
         if ($metadata !== null) {
-            $metadata = array_filter($metadata, static fn (mixed $value): bool => $value !== null);
             $this->metadata = [...$this->metadata, ...$masker->applyToMetadata($metadata)];
         }
 
         $this->level = $level ?? $this->level;
+        $this->levelSet = $this->levelSet || $level !== null;
         $this->statusMessage = $statusMessage ?? $this->statusMessage;
         $this->version = $version ?? $this->version;
 

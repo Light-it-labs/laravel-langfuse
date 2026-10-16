@@ -2,16 +2,31 @@
 
 declare(strict_types=1);
 
+use Illuminate\Support\Env;
+
 return [
-    // As in the Python SDK, tracing is on unless switched off, and off anyway while either key is
-    // missing.
-    'tracing_enabled' => (bool) env('LANGFUSE_TRACING_ENABLED', true),
-    'host' => env('LANGFUSE_HOST', 'https://langfuse.lightitlabs.com'),
+    // As in the Python SDK, tracing is on unless LANGFUSE_TRACING_ENABLED reads "false" in any case
+    // ("0" and "" keep it on), and off anyway while either key is missing.
+    'tracing_enabled' => strtolower((string) Env::getRepository()->get('LANGFUSE_TRACING_ENABLED')) !== 'false',
+    // LANGFUSE_BASE_URL, then the older LANGFUSE_HOST, then Langfuse Cloud, as the Python SDK reads it.
+    'host' => env('LANGFUSE_BASE_URL') ?: (env('LANGFUSE_HOST') ?: 'https://cloud.langfuse.com'),
     'public_key' => env('LANGFUSE_PUBLIC_KEY', ''),
     'secret_key' => env('LANGFUSE_SECRET_KEY', ''),
     // Null falls back to APP_ENV when Langfuse accepts it (lowercase letters, digits, - and _).
     'environment' => env('LANGFUSE_TRACING_ENVIRONMENT'),
-    'release' => env('LANGFUSE_RELEASE'),
+    // Else the commit the CI or host exposes, checked in the Python SDK's order.
+    'release' => env('LANGFUSE_RELEASE') ?: (env('RENDER_GIT_COMMIT')
+        ?? env('CI_COMMIT_SHA')
+        ?? env('CIRCLE_SHA1')
+        ?? env('SOURCE_VERSION')
+        ?? env('TRAVIS_COMMIT')
+        ?? env('GIT_COMMIT')
+        ?? env('GITHUB_SHA')
+        ?? env('BITBUCKET_COMMIT')
+        ?? env('BUILD_SOURCEVERSION')
+        ?? env('DRONE_COMMIT_SHA')),
+    // Logs each export and the spans in it at debug level; on only for "true" in any case, as in Python.
+    'debug' => strtolower((string) Env::getRepository()->get('LANGFUSE_DEBUG')) === 'true',
     // Per trace and deterministic from the trace id, so every part of a trace shares the verdict.
     // Numeric settings are read leniently: a value that isn't a number in range falls back to its
     // default with a warning, rather than being cast ("abc" would otherwise sample nothing).
@@ -32,6 +47,19 @@ return [
     // After a failed export, skip exports this long (shared through the cache) so an unhealthy
     // Langfuse costs one timeout per pause rather than one per request or job. 0 disables it.
     'export_pause_seconds' => env('LANGFUSE_EXPORT_PAUSE_SECONDS', 30),
+    // Sent with every request to Langfuse, replacing a default header of the same name in any case
+    // (a proxy's auth header, say).
+    'additional_headers' => [],
+    // Relative to the host; the Python SDK's default when unset.
+    'otel_traces_export_path' => env('LANGFUSE_OTEL_TRACES_EXPORT_PATH'),
+    // "gzip" or "none", in any case; the first valid value wins, else gzip, as in the Python SDK.
+    'otel_compression' => [
+        env('LANGFUSE_OTEL_COMPRESSION'),
+        env('OTEL_EXPORTER_OTLP_TRACES_COMPRESSION'),
+        env('OTEL_EXPORTER_OTLP_COMPRESSION'),
+    ],
+    // The largest export request, measured before compression; a positive integer, else 64 MiB.
+    'otel_max_batch_size_bytes' => env('LANGFUSE_OTEL_MAX_BATCH_SIZE_BYTES'),
     // Prompt management puts Langfuse in the request path, unlike tracing, so it is gated
     // separately: off means Agents use the instructions compiled into the build.
     'prompts' => [

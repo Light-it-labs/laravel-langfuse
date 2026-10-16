@@ -69,6 +69,10 @@ final readonly class RecordedObservation
         $traceMetadata = [];
         $observationMetadata = [];
 
+        foreach (ReadBack::wholeMetadata($attributes[LangfuseAttributes::OBSERVATION_METADATA] ?? null) as $key => $value) {
+            $observationMetadata[$key] = $value;
+        }
+
         foreach ($attributes as $key => $value) {
             if (str_starts_with($key, LangfuseAttributes::TRACE_METADATA_PREFIX) && is_string($value)) {
                 $traceMetadata[substr($key, strlen(LangfuseAttributes::TRACE_METADATA_PREFIX))] = $value;
@@ -108,7 +112,10 @@ final readonly class RecordedObservation
             environment: $string(LangfuseAttributes::ENVIRONMENT) ?? 'default',
             release: $string(LangfuseAttributes::RELEASE),
             // Langfuse names a trace's root after itself when no trace name was given.
-            traceName: $string(LangfuseAttributes::TRACE_NAME) ?? (isset($rendered['parentSpanId']) ? null : self::text($rendered['name'] ?? '')),
+            // An explicitly placed observation (`as_root`) is its trace's root despite its parent.
+            traceName: $string(LangfuseAttributes::TRACE_NAME) ?? (isset($rendered['parentSpanId']) && ($attributes[LangfuseAttributes::AS_ROOT] ?? false) !== true
+                ? null
+                : self::text($rendered['name'] ?? '')),
             public: ($attributes[LangfuseAttributes::TRACE_PUBLIC] ?? false) === true,
             startTime: self::time(self::text($rendered['startTimeUnixNano'] ?? '0')),
             endTime: self::time(self::text($rendered['endTimeUnixNano'] ?? '0')),

@@ -11,14 +11,19 @@ use Throwable;
 /**
  * The Python SDK's `mask`: one function the app registers, run over each observation's input,
  * output and metadata before they're recorded. It fails closed, because a broken mask must never
- * leak what it was meant to hide: a mask that throws, or returns something that can't be
- * JSON-encoded, replaces the field with a fixed marker and the call carries on.
+ * leak what it was meant to hide: a mask that throws replaces the field with a fixed marker and the
+ * call carries on. Whatever it returns is encodable, since the serializer never fails.
  *
  * Bound as a singleton, so a mask registered in a service provider outlives the per-request tracer.
  */
 final class Masker
 {
     public const FALLBACK = '<fully masked due to failed mask function>';
+
+    /**
+     * The key metadata that isn't a map is stored under; no PHP map key can collide with it.
+     */
+    public const WHOLE_METADATA = "\0";
 
     /** @var (Closure(mixed): mixed)|null */
     private Closure|null $mask = null;
@@ -43,46 +48,37 @@ final class Masker
         }
 
         try {
-            $masked = ($this->mask)($data);
-
-            if (json_encode($masked) === false) {
-                return $this->failed(new \JsonException(json_last_error_msg()));
-            }
-
-            return $masked;
+            return ($this->mask)($data);
         } catch (Throwable $exception) {
             return $this->failed($exception);
         }
     }
 
     /**
-     * Metadata is masked as one value, as in Python; when that fails each key keeps its name but
-     * loses its value, so the shape of what was recorded stays visible.
-     *
-     * @param array<string, mixed> $metadata
+     * Metadata is masked as one value, as in Python. A map is kept per key, skipping null values so
+     * they never erase an earlier one; anything else (a list, a string, the fallback marker) is
+     * kept whole under `WHOLE_METADATA`, which the Python SDK sends as the bare metadata attribute.
      *
      * @return array<string, mixed>
      */
-    public function applyToMetadata(array $metadata): array
+    public function applyToMetadata(mixed $metadata): array
     {
-        if ($this->mask === null || $metadata === []) {
-            return $metadata;
+        $masked = $metadata === [] ? [] : $this->apply($metadata);
+
+        if ($masked === null || $masked === []) {
+            return [];
         }
 
-        $masked = $this->apply($metadata);
-
-        if ($masked === self::FALLBACK) {
-            return array_fill_keys(array_keys($metadata), self::FALLBACK);
-        }
-
-        if (! is_array($masked)) {
-            return ['masked' => $masked];
+        if (! is_array($masked) || array_is_list($masked)) {
+            return [self::WHOLE_METADATA => $masked];
         }
 
         $kept = [];
 
         foreach ($masked as $key => $value) {
-            $kept[(string) $key] = $value;
+            if ($value !== null) {
+                $kept[(string) $key] = $value;
+            }
         }
 
         return $kept;
