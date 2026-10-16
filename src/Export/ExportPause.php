@@ -5,9 +5,9 @@ declare(strict_types=1);
 namespace Lightit\Langfuse\Export;
 
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Log;
+use Lightit\Langfuse\Support\Settings;
 use Throwable;
 
 /**
@@ -49,8 +49,7 @@ final class ExportPause
 
     public function pause(): void
     {
-        $seconds = Config::get('langfuse.export_pause_seconds');
-        $seconds = is_numeric($seconds) ? (float) $seconds : 30.0;
+        $seconds = Settings::number('langfuse.export_pause_seconds', 30.0, 0.0);
 
         if ($seconds <= 0) {
             return;

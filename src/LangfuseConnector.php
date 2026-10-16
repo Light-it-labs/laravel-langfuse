@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Lightit\Langfuse;
 
-use Illuminate\Support\Facades\Config;
+use Lightit\Langfuse\Support\Settings;
 use Saloon\Contracts\Authenticator;
 use Saloon\Exceptions\Request\FatalRequestException;
 use Saloon\Exceptions\Request\RequestException;
@@ -33,14 +33,14 @@ final class LangfuseConnector extends Connector
 
     public function resolveBaseUrl(): string
     {
-        return Config::string('langfuse.host');
+        return Settings::text('langfuse.host');
     }
 
     protected function defaultAuth(): Authenticator
     {
         return new BasicAuthenticator(
-            Config::string('langfuse.public_key'),
-            Config::string('langfuse.secret_key'),
+            Settings::text('langfuse.public_key'),
+            Settings::text('langfuse.secret_key'),
         );
     }
 

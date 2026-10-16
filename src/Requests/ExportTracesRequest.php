@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace Lightit\Langfuse\Requests;
 
-use Illuminate\Support\Facades\Config;
 use Lightit\Langfuse\LangfuseConnector;
 use Lightit\Langfuse\Otel\OtelTracePayload;
+use Lightit\Langfuse\Support\Settings;
 use Saloon\Contracts\Body\HasBody;
 use Saloon\Enums\Method;
 use Saloon\Http\Request;
@@ -66,9 +66,7 @@ final class ExportTracesRequest extends Request implements HasBody
 
     public function getRequestTimeout(): float
     {
-        $timeout = Config::get('langfuse.timeout');
-
-        return is_numeric($timeout) ? (float) $timeout : 5.0;
+        return Settings::number('langfuse.timeout', 5.0, 0.1, 300.0);
     }
 
     /**

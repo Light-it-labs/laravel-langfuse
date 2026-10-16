@@ -12,6 +12,7 @@ use Lightit\Langfuse\Export\Exporter;
 use Lightit\Langfuse\Otel\OtelIds;
 use Lightit\Langfuse\Otel\OtelSpan;
 use Lightit\Langfuse\Otel\OtelTimestamp;
+use Lightit\Langfuse\Support\Settings;
 use Throwable;
 
 /**
@@ -80,9 +81,9 @@ final class Tracer
      */
     public function isEnabled(): bool
     {
-        return Config::boolean('langfuse.tracing_enabled')
-            && Config::string('langfuse.public_key') !== ''
-            && Config::string('langfuse.secret_key') !== '';
+        return Settings::flag('langfuse.tracing_enabled', true)
+            && Settings::text('langfuse.public_key') !== ''
+            && Settings::text('langfuse.secret_key') !== '';
     }
 
     /**
@@ -92,7 +93,7 @@ final class Tracer
      */
     public function capturesContent(): bool
     {
-        return Config::boolean('langfuse.capture_content');
+        return Settings::flag('langfuse.capture_content', false);
     }
 
     /**
@@ -412,8 +413,8 @@ final class Tracer
 
         $this->buffer[] = $span;
 
-        if (count($this->buffer) >= self::numericConfig('langfuse.flush_at', 512)
-            || self::clock() - $this->lastExportAt > self::numericConfig('langfuse.flush_interval', 5)) {
+        if (count($this->buffer) >= Settings::number('langfuse.flush_at', 512, 1)
+            || self::clock() - $this->lastExportAt > Settings::number('langfuse.flush_interval', 5, 0)) {
             $this->flush();
         }
     }
@@ -524,7 +525,7 @@ final class Tracer
 
     private function sampleRate(): float
     {
-        return Config::float('langfuse.sample_rate');
+        return Settings::number('langfuse.sample_rate', 1.0, 0.0, 1.0);
     }
 
     private function encoder(): SpanEncoder
@@ -553,17 +554,6 @@ final class Tracer
         $environment = strtolower($environment);
 
         return PropagatedAttributes::isValidEnvironment($environment) ? $environment : null;
-    }
-
-    /**
-     * A threshold must never stop a span being buffered, so a value set as a string or an int is
-     * read as the number it means.
-     */
-    private static function numericConfig(string $key, float $default): float
-    {
-        $value = Config::get($key);
-
-        return is_numeric($value) ? (float) $value : $default;
     }
 
     /**

@@ -5,9 +5,9 @@ declare(strict_types=1);
 namespace Lightit\Langfuse\Export;
 
 use Illuminate\Contracts\Bus\Dispatcher;
-use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Log;
 use Lightit\Langfuse\Jobs\ExportTracesJob;
+use Lightit\Langfuse\Support\Settings;
 use Throwable;
 
 /**
@@ -27,7 +27,7 @@ final readonly class QueueExporter implements Exporter
         try {
             foreach (OtlpBatches::payloads($spans, $this->maxRequestBytes) as $payload) {
                 $this->dispatcher->dispatch(
-                    new ExportTracesJob($payload)->onQueue(Config::string('langfuse.queue')),
+                    new ExportTracesJob($payload)->onQueue(Settings::text('langfuse.queue', 'default')),
                 );
             }
         } catch (Throwable $exception) {

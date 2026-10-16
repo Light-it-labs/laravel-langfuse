@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace Lightit\Langfuse\Export;
 
-use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Log;
 use Lightit\Langfuse\Otel\OtelSpan;
 use Lightit\Langfuse\Otel\OtelTracePayload;
+use Lightit\Langfuse\Support\Settings;
 use Throwable;
 
 /**
@@ -29,7 +29,7 @@ final class OtlpBatches
      */
     public static function payloads(array $spans, int $maxBytes = self::MAX_REQUEST_BYTES): array
     {
-        $serviceName = Config::string('app.name');
+        $serviceName = Settings::text('app.name', 'laravel');
         $envelope = strlen(json_encode(OtelTracePayload::wrap([], $serviceName), JSON_THROW_ON_ERROR));
 
         $payloads = [];

@@ -13,7 +13,9 @@ return [
     'environment' => env('LANGFUSE_TRACING_ENVIRONMENT'),
     'release' => env('LANGFUSE_RELEASE'),
     // Per trace and deterministic from the trace id, so every part of a trace shares the verdict.
-    'sample_rate' => (float) env('LANGFUSE_SAMPLE_RATE', 1.0),
+    // Numeric settings are read leniently: a value that isn't a number in range falls back to its
+    // default with a warning, rather than being cast ("abc" would otherwise sample nothing).
+    'sample_rate' => env('LANGFUSE_SAMPLE_RATE', 1.0),
     // Prompts and completions can carry PHI, so sending them is opt-in per project; off still
     // traces structure, timings, tokens, cost and errors.
     'capture_content' => (bool) env('LANGFUSE_CAPTURE_CONTENT', false),
@@ -24,12 +26,12 @@ return [
     // batch to ExportTracesJob.
     'export' => env('LANGFUSE_EXPORT', 'deferred'),
     'queue' => env('LANGFUSE_QUEUE', 'default'),
-    'flush_at' => (int) env('LANGFUSE_FLUSH_AT', 512),
-    'flush_interval' => (float) env('LANGFUSE_FLUSH_INTERVAL', 5),
-    'timeout' => (int) env('LANGFUSE_TIMEOUT', 5),
+    'flush_at' => env('LANGFUSE_FLUSH_AT', 512),
+    'flush_interval' => env('LANGFUSE_FLUSH_INTERVAL', 5),
+    'timeout' => env('LANGFUSE_TIMEOUT', 5),
     // After a failed export, skip exports this long (shared through the cache) so an unhealthy
     // Langfuse costs one timeout per pause rather than one per request or job. 0 disables it.
-    'export_pause_seconds' => (int) env('LANGFUSE_EXPORT_PAUSE_SECONDS', 30),
+    'export_pause_seconds' => env('LANGFUSE_EXPORT_PAUSE_SECONDS', 30),
     // Prompt management puts Langfuse in the request path, unlike tracing, so it is gated
     // separately: off means Agents use the instructions compiled into the build.
     'prompts' => [
