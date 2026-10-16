@@ -145,17 +145,17 @@ describe('OTLP payload envelope', function (): void {
                 startTimeUnixNano: '1789689600000000000',
                 endTimeUnixNano: '1789689601500000000',
             ),
-        ], 'example-app');
+        ]);
 
         expect($payload)->toHaveKey('resourceSpans')
             ->and($payload['resourceSpans'][0])->toHaveKeys(['resource', 'scopeSpans'])
-            ->and($payload['resourceSpans'][0]['scopeSpans'][0]['spans'])->toHaveCount(1)
-            ->and($payload['resourceSpans'][0]['resource']['attributes'][0])
-            ->toBe(['key' => 'service.name', 'value' => ['stringValue' => 'example-app']]);
+            ->and($payload['resourceSpans'][0]['scopeSpans'][0]['spans'])->toHaveCount(1);
 
-        expect($payload['resourceSpans'][0]['scopeSpans'][0]['scope']['name'])
-            ->toBe('lightit.laravel-langfuse')
-            ->not->toStartWith('langfuse-sdk');
+        // The Python SDK's own scope, which Langfuse reads metadata for as it does for Python.
+        expect($payload['resourceSpans'][0]['scopeSpans'][0]['scope'])->toMatchArray([
+            'name' => 'langfuse-sdk',
+            'version' => '5.0.2',
+        ]);
 
         expect((string) json_encode($payload))
             ->not->toContain('resource_spans')

@@ -60,6 +60,10 @@ return [
     ],
     // The largest export request, measured before compression; a positive integer, else 64 MiB.
     'otel_max_batch_size_bytes' => env('LANGFUSE_OTEL_MAX_BATCH_SIZE_BYTES'),
+    // The resource's service.name and extra attributes, read as OpenTelemetry reads them for the
+    // Python SDK; without a service name it is "unknown_service:" and the PHP binary's name.
+    'otel_service_name' => env('OTEL_SERVICE_NAME'),
+    'otel_resource_attributes' => env('OTEL_RESOURCE_ATTRIBUTES'),
     // OpenTelemetry's span attribute limit, which metadata is trimmed to as in the Python SDK; the
     // first one set wins, else 128, and "unset" lifts it.
     'otel_span_attribute_count_limit' => [

@@ -158,7 +158,7 @@ describe('the export request', function (): void {
     });
 
     it('caps a request at LANGFUSE_OTEL_MAX_BATCH_SIZE_BYTES', function (): void {
-        $oneSpan = strlen(json_encode(OtelTracePayload::wrap([configSpan()], 'laravel'), JSON_THROW_ON_ERROR));
+        $oneSpan = strlen(json_encode(OtelTracePayload::wrap([configSpan()]), JSON_THROW_ON_ERROR));
         Config::set('app.name', 'laravel');
         Config::set('langfuse.otel_max_batch_size_bytes', (string) $oneSpan);
         $mock = MockClient::global([ExportTracesRequest::class => MockResponse::make([], 200)]);
@@ -224,7 +224,7 @@ describe('the resource', function (): void {
         Config::set('langfuse.environment', 'staging');
         Config::set('langfuse.release', 'rel-1');
 
-        $attributes = array_column(OtelTracePayload::wrap([], 'pilot')['resourceSpans'][0]['resource']['attributes'], 'value', 'key');
+        $attributes = array_column(OtelTracePayload::wrap([])['resourceSpans'][0]['resource']['attributes'], 'value', 'key');
 
         expect($attributes['langfuse.environment'])->toBe(['stringValue' => 'staging'])
             ->and($attributes['langfuse.release'])->toBe(['stringValue' => 'rel-1']);
@@ -233,7 +233,7 @@ describe('the resource', function (): void {
     it('leaves out a release that is not set', function (): void {
         Config::set('langfuse.release', null);
 
-        $keys = array_column(OtelTracePayload::wrap([], 'pilot')['resourceSpans'][0]['resource']['attributes'], 'key');
+        $keys = array_column(OtelTracePayload::wrap([])['resourceSpans'][0]['resource']['attributes'], 'key');
 
         expect($keys)->not->toContain('langfuse.release');
     });

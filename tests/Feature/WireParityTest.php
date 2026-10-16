@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Log;
 use Lightit\Langfuse\Export\HttpExporter;
 use Lightit\Langfuse\Otel\OtelIds;
+use Lightit\Langfuse\Otel\OtelTracePayload;
 use Lightit\Langfuse\Requests\ExportTracesRequest;
 use Lightit\Langfuse\Testing\LangfuseFake;
 use Lightit\Langfuse\Tracing\Masker;
@@ -235,5 +236,37 @@ describe('smaller wire details', function (): void {
         $observation->end();
 
         expect((new SpanEncoder('testing', null))->encode($observation)->toArray())->toHaveKey('kind', 1);
+    });
+});
+
+describe("the Python SDK's identity", function (): void {
+    it('sends the resource, scope and headers langfuse==5.0.2 sends', function (): void {
+        Config::set('langfuse.public_key', 'pk-lf-identity');
+        Config::set('langfuse.otel_service_name', null);
+        Config::set('langfuse.otel_resource_attributes', 'deployment.region=eu%2Dwest,team=ai');
+
+        $payload = OtelTracePayload::wrap([]);
+        $resource = array_combine(array_column($payload['resourceSpans'][0]['resource']['attributes'], 'key'), array_column(array_column($payload['resourceSpans'][0]['resource']['attributes'], 'value'), 'stringValue'));
+
+        expect($resource)->toMatchArray([
+            'telemetry.sdk.language' => 'python',
+            'telemetry.sdk.name' => 'opentelemetry',
+            'telemetry.sdk.version' => '1.45.1',
+            'deployment.region' => 'eu-west',
+            'team' => 'ai',
+            'service.name' => 'unknown_service:' . basename(PHP_BINARY),
+        ])->and($payload['resourceSpans'][0]['scopeSpans'][0]['scope'])->toBe([
+            'name' => 'langfuse-sdk',
+            'version' => '5.0.2',
+            'attributes' => [['key' => 'public_key', 'value' => ['stringValue' => 'pk-lf-identity']]],
+        ]);
+    });
+
+    it('takes service.name from OTEL_SERVICE_NAME', function (): void {
+        Config::set('langfuse.otel_service_name', 'billing-api');
+
+        $keys = array_column(OtelTracePayload::wrap([])['resourceSpans'][0]['resource']['attributes'], 'value', 'key');
+
+        expect($keys['service.name'])->toBe(['stringValue' => 'billing-api']);
     });
 });

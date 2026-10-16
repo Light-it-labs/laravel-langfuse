@@ -60,7 +60,7 @@ The rule: match Python exactly, except where PHP or Laravel makes it impossible.
   - The sibling tie-break; the safety net that ends open observations.
   - Closures instead of decorators and context managers.
   - The prompt cache is Laravel's shared cache plus `defer()`, instead of a process cache with refresh threads.
-- **Encoding:** OTLP/JSON instead of protobuf, and our own instrumentation scope.
+- **Encoding:** OTLP/JSON instead of protobuf.
 - **Content capture off by default (PHI)**, instead of `LANGFUSE_OBSERVE_DECORATOR_IO_CAPTURE_ENABLED` defaulting on.
 - **Invalid settings warn and use their default** where Python raises at client start: PHP has no process start to fail at, so raising would fail every request instead of one deploy.
 - **Not applicable to `laravel/ai`:** media upload, multi-project routing, baggage and OTel provider hooks.
@@ -86,8 +86,8 @@ The rule: match Python exactly, except where PHP or Laravel makes it impossible.
   - `completion_start_time` is the moment a streamed response's headers arrive, just ahead of its first event.
 
 - **Aligned with Python after the merge (2026-10-16):** the environment is `LANGFUSE_TRACING_ENVIRONMENT` as given (no `APP_ENV` fallback); a missing key logs Python's start-up warning; the metadata limit reads `OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT` / `OTEL_ATTRIBUTE_COUNT_LIMIT`; `getTraceUrl()` throws when the lookup fails; `langfuse.prompts.enabled` is gone, and a missing key raises Python's "SDK is not correctly initialized"; the public API retries as Python's generated client does (so a prompt 5xx is tried 9 times); each export batch is retried as OpenTelemetry's OTLP HTTP exporter does, within `langfuse.timeout`.
-- **Still to decide (user):** the instrumentation scope (see below) and the sibling tie-break, which the user asked for but Python does not do.
-- **Scope identity:** Langfuse 4.59 treats a scope named `langfuse-sdk*` as an official SDK: it stops copying `attributes.*` into metadata and, only for an SDK identified as Python ≥ 5 or JavaScript ≥ 6 (header `x-langfuse-sdk-name` or `telemetry.sdk.language`, plus the scope version), decodes per-key metadata the same way. Identical server processing therefore means presenting as the Python SDK.
+- **Still to decide (user):** the sibling tie-break, which the user asked for but Python does not do; under review.
+- **Scope identity:** Langfuse 4.59 treats a scope named `langfuse-sdk*` as an official SDK: it stops copying `attributes.*` into metadata and, only for an SDK identified as Python ≥ 5 or JavaScript ≥ 6 (header `x-langfuse-sdk-name` or `telemetry.sdk.language`, plus the scope version), decodes per-key metadata the same way. Identical server processing therefore means presenting as the Python SDK, which the user chose (2026-10-16): scope `langfuse-sdk` 5.0.2 with the `public_key` scope attribute, `x-langfuse-sdk-name: python`, and Python's resource (`telemetry.sdk.*` of OpenTelemetry Python 1.45.1, `OTEL_SERVICE_NAME` / `OTEL_RESOURCE_ATTRIBUTES`, else `unknown_service:<binary>`). Every parity scenario now reads back identical, with no known differences left.
 
 ## Decisions taken by the user (2026-10-16)
 

@@ -146,7 +146,8 @@ final readonly class RecordedObservation
     private static function hasMessagesKey(array $values): bool
     {
         foreach ($values as $key => $value) {
-            if ($key === 'messages' || (is_array($value) && self::hasMessagesKey($value))) {
+            // Metadata keys are dotted paths, so `request.messages` is a messages key too.
+            if (in_array('messages', explode('.', (string) $key), true) || (is_array($value) && self::hasMessagesKey($value))) {
                 return true;
             }
         }

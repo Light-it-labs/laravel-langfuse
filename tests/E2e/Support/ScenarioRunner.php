@@ -33,9 +33,24 @@ final readonly class ScenarioRunner
      */
     public static function scenarios(): array
     {
-        $decoded = json_decode((string) file_get_contents(__DIR__ . '/../scenarios.json'), true, flags: JSON_THROW_ON_ERROR);
+        $decoded = self::arrays(json_decode((string) file_get_contents(__DIR__ . '/../scenarios.json'), flags: JSON_THROW_ON_ERROR));
 
         return $decoded['scenarios'];
+    }
+
+    /**
+     * JSON objects as arrays, except an empty one, which stays an object so it is sent as `{}`
+     * the way Python sends an empty dict; an empty PHP array would go out as `[]`.
+     */
+    private static function arrays(mixed $value): mixed
+    {
+        if ($value instanceof \stdClass) {
+            $properties = get_object_vars($value);
+
+            return $properties === [] ? $value : array_map(self::arrays(...), $properties);
+        }
+
+        return is_array($value) ? array_map(self::arrays(...), $value) : $value;
     }
 
     /**

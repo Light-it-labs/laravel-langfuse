@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Lightit\Langfuse\Testing;
 
+use stdClass;
 
 /**
  * How Langfuse 4.59.0 stores what a span sends, as `/api/public/v2/observations` reads it back.
@@ -35,9 +36,10 @@ final readonly class ReadBack
     }
 
     /**
-     * An observation's metadata as Langfuse stores it: each `langfuse.observation.metadata.*` and
-     * `langfuse.trace.metadata.*` value JSON-decoded once and never flattened, with a trace key
-     * winning over an observation key of the same name.
+     * An observation's metadata as Langfuse stores it for the Python SDK's scope: each
+     * `langfuse.observation.metadata.*` and `langfuse.trace.metadata.*` value JSON-decoded once,
+     * nested maps flattened to dotted keys with a null leaf read back as an empty string, and a
+     * trace key winning over an observation key of the same name.
      *
      * @param array<string, string> $observationMetadata the raw JSON of each observation metadata key
      * @param array<string, string> $traceMetadata the raw JSON of each trace metadata key
@@ -49,11 +51,47 @@ final readonly class ReadBack
         $stored = [];
 
         foreach ([...$observationMetadata, ...$traceMetadata] as $key => $json) {
-            $decoded = json_decode($json, true);
-            $stored[$key] = json_last_error() === JSON_ERROR_NONE ? self::integral($decoded) : $json;
+            $decoded = json_decode($json);
+            $stored[$key] = json_last_error() === JSON_ERROR_NONE ? $decoded : $json;
         }
 
-        return $stored;
+        return self::flatten($stored);
+    }
+
+    /**
+     * Objects (kept apart from lists by decoding without `assoc`) spread into dotted keys, an
+     * empty one leaving nothing; everything else is a leaf.
+     *
+     * @param array<array-key, mixed> $values
+     *
+     * @return array<string, mixed>
+     */
+    private static function flatten(array $values, string $prefix = ''): array
+    {
+        $flat = [];
+
+        foreach ($values as $key => $value) {
+            $path = $prefix . $key;
+
+            if ($value instanceof stdClass) {
+                $flat = [...$flat, ...self::flatten(get_object_vars($value), $path . '.')];
+
+                continue;
+            }
+
+            $flat[$path] = $prefix !== '' && $value === null ? '' : self::integral(self::assoc($value));
+        }
+
+        return $flat;
+    }
+
+    private static function assoc(mixed $value): mixed
+    {
+        return match (true) {
+            $value instanceof stdClass => array_map(self::assoc(...), get_object_vars($value)),
+            is_array($value) => array_map(self::assoc(...), $value),
+            default => $value,
+        };
     }
 
     /**

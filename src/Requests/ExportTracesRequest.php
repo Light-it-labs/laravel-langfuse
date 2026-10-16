@@ -80,9 +80,9 @@ final class ExportTracesRequest extends Request implements HasBody
 
     /**
      * Langfuse requires a direct exporter to declare the ingestion version it speaks; without it
-     * the request is not routed to the real-time v4 write path. The SDK headers mirror what the
-     * official SDKs send, under this package's own name. `langfuse.additional_headers` replaces any
-     * of them, whatever its case.
+     * the request is not routed to the real-time v4 write path. The SDK headers are the Python
+     * SDK's, matching the envelope (see OtelTracePayload). `langfuse.additional_headers` replaces
+     * any of them, whatever its case.
      *
      * @return array<string, string>
      */
@@ -91,7 +91,7 @@ final class ExportTracesRequest extends Request implements HasBody
         $headers = [
             'Content-Type' => 'application/json',
             'x-langfuse-sdk-name' => OtelTracePayload::SDK_NAME,
-            'x-langfuse-sdk-version' => OtelTracePayload::sdkVersion(),
+            'x-langfuse-sdk-version' => OtelTracePayload::SDK_VERSION,
             'x-langfuse-public-key' => Settings::text('langfuse.public_key'),
             'x-langfuse-ingestion-version' => self::INGESTION_VERSION,
         ];

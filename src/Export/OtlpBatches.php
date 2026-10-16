@@ -30,8 +30,7 @@ final class OtlpBatches
     public static function payloads(array $spans, int|null $maxBytes = null): array
     {
         $maxBytes ??= Settings::positiveInteger('langfuse.otel_max_batch_size_bytes', self::MAX_REQUEST_BYTES);
-        $serviceName = Settings::text('app.name', 'laravel');
-        $envelope = strlen(json_encode(OtelTracePayload::wrap([], $serviceName), JSON_THROW_ON_ERROR));
+        $envelope = strlen(json_encode(OtelTracePayload::wrap([]), JSON_THROW_ON_ERROR));
 
         $payloads = [];
         $batch = [];
@@ -59,7 +58,7 @@ final class OtlpBatches
             $separator = $batch === [] ? 0 : 1;
 
             if ($size + $separator + $bytes > $maxBytes) {
-                $payloads[] = OtelTracePayload::wrap($batch, $serviceName);
+                $payloads[] = OtelTracePayload::wrap($batch);
                 $batch = [];
                 $size = $envelope;
                 $separator = 0;
@@ -70,7 +69,7 @@ final class OtlpBatches
         }
 
         if ($batch !== []) {
-            $payloads[] = OtelTracePayload::wrap($batch, $serviceName);
+            $payloads[] = OtelTracePayload::wrap($batch);
         }
 
         return $payloads;

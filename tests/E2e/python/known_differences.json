@@ -1,15 +1,4 @@
 {
     "_comment": "Differences diff.py reports as known rather than failing on. Found by the first differential run against Langfuse 4.59.0 and langfuse==5.0.2 (2026-10-16). Each needs a reason a reviewer can check; remove an entry once it is fixed.",
-    "differences": [
-        {
-            "field": "metadata\\.context(\\..*)?",
-            "scenario": "propagated",
-            "reason": "nested trace metadata: Langfuse deep-flattens per-key metadata only for langfuse-sdk scopes, so ours reads back as one object under its top-level key"
-        },
-        {
-            "field": "metadata\\.nested(\\..*)?",
-            "scenario": "metadata",
-            "reason": "nested observation metadata: sent per key like Python's, but deep-flattened only for langfuse-sdk scopes, so it reads back as one object under its top-level key. A single JSON blob would flatten for any scope, but Langfuse JSON-parses its string leaves (\"00123\" reads back as 123), so per-key encoding was chosen for type fidelity"
-        }
-    ]
+    "differences": []
 }
