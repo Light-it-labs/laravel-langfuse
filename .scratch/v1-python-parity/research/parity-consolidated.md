@@ -65,6 +65,12 @@ The rule: match Python exactly, except where PHP or Laravel makes it impossible.
 - **Missing keys stay silent**, invalid settings warn rather than raise, and the environment falls back to `APP_ENV`.
 - **Not applicable to `laravel/ai`:** media upload, multi-project routing, baggage and OTel provider hooks.
 - **Needs an upstream `laravel/ai` change:** a streamed response's `service_tier` and its other response fields.
+- **Wire and config (closed #2, #3, #11, #12, #13, #19 and the wire parts of #20):**
+  - `LANGFUSE_DEBUG` logs each span's name and ids and each export's status, never the attributes Python's debug line prints, since those carry content (PHI).
+  - The 128-attribute cap is fixed (no `OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT`) and applied once when the span is encoded rather than per write, so its warning can repeat if a span is encoded twice.
+  - `LANGFUSE_OTEL_TRACES_EXPORT_PATH` is joined to the host with one slash; Python's f-string doubles a leading slash.
+  - An empty `LANGFUSE_HOST` falls back to Langfuse Cloud; Python would use the empty string and fail every request.
+  - Serializer: a plain object is its public properties (Python's `vars()` includes private ones), and an empty PHP array is `[]` where Python's empty dict is `{}`. A zero-offset `DateTime` is `Z` only in a UTC-named zone.
 
 ## Decisions taken by the user (2026-10-16)
 

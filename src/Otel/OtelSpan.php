@@ -13,6 +13,11 @@ namespace Lightit\Langfuse\Otel;
 final readonly class OtelSpan
 {
     /**
+     * `SPAN_KIND_INTERNAL`, which the Python SDK's spans all carry.
+     */
+    public const int KIND_INTERNAL = 1;
+
+    /**
      * @param array<string, string|int|float|bool|array<int, string>> $attributes
      */
     public function __construct(
@@ -37,6 +42,7 @@ final readonly class OtelSpan
             'traceId' => $this->traceId,
             'spanId' => $this->spanId,
             'name' => $this->name,
+            'kind' => self::KIND_INTERNAL,
             'startTimeUnixNano' => $this->startTimeUnixNano,
             'endTimeUnixNano' => $this->endTimeUnixNano,
             'attributes' => self::encodeAttributes($this->attributes),
@@ -56,6 +62,21 @@ final readonly class OtelSpan
         }
 
         return $span;
+    }
+
+    /**
+     * What a debug log line may say about the span: never its attributes, which can carry content.
+     *
+     * @return array{name: string, traceId: string, spanId: string, parentSpanId: string|null}
+     */
+    public function describe(): array
+    {
+        return [
+            'name' => $this->name,
+            'traceId' => $this->traceId,
+            'spanId' => $this->spanId,
+            'parentSpanId' => $this->parentSpanId,
+        ];
     }
 
     /**

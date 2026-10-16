@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Lightit\Langfuse\Tracing;
 
 use Closure;
-use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Log;
 use Lightit\Langfuse\Export\Exporter;
@@ -120,6 +119,7 @@ final class Tracer
         OtelTimestamp|null $startTime = null,
     ): Observation {
         try {
+            $explicit = $traceId !== null && OtelIds::isTraceId($traceId);
             [$traceId, $parentId] = $this->placement($parent, $traceId, $parentObservationId);
             $recording = $this->isEnabled() && $this->keeps($traceId);
 
@@ -133,6 +133,7 @@ final class Tracer
                 recording: $recording,
                 startTime: $startTime ?? ($recording ? $this->siblingOrderedNow($parentId ?? $traceId, $parent ?? $this->current()) : OtelTimestamp::now()),
                 propagated: $this->inheritedPropagation($parent, $traceId, $parentId),
+                asRoot: $explicit,
             );
 
             if ($observation->recording) {
@@ -530,30 +531,7 @@ final class Tracer
 
     private function encoder(): SpanEncoder
     {
-        $release = Config::get('langfuse.release');
-
-        return new SpanEncoder(
-            environment: $this->environment(),
-            release: is_string($release) && $release !== '' ? $release : null,
-        );
-    }
-
-    /**
-     * `LANGFUSE_TRACING_ENVIRONMENT`, else the app's environment when Langfuse would accept it;
-     * otherwise none, and Langfuse files the trace under its own "default".
-     */
-    private function environment(): string|null
-    {
-        $configured = Config::get('langfuse.environment');
-        $environment = is_string($configured) && $configured !== '' ? $configured : Config::get('app.env');
-
-        if (! is_string($environment)) {
-            return null;
-        }
-
-        $environment = strtolower($environment);
-
-        return PropagatedAttributes::isValidEnvironment($environment) ? $environment : null;
+        return new SpanEncoder(environment: Settings::environment(), release: Settings::release());
     }
 
     /**

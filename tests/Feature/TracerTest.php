@@ -334,6 +334,7 @@ describe('encoding', function (): void {
             'langfuse.observation.output' => 'In transit.',
             'langfuse.environment' => 'testing',
             'langfuse.release' => 'abc123',
+            'langfuse.internal.is_app_root' => true,
             'langfuse.observation.metadata.step' => '0',
             'langfuse.observation.metadata.provider' => '"anthropic"',
             'langfuse.observation.metadata.nested' => '{"a":1}',
@@ -351,7 +352,7 @@ describe('encoding', function (): void {
         $generation->end();
 
         expect(wireSpan($generation)['attributes']['langfuse.observation.cost_details'])
-            ->toBe('{"input":0.0,"output":0.0,"total":0.0}');
+            ->toBe('{"input":0,"output":0,"total":0}');
     });
 
     it('leaves generation fields off other types', function (): void {

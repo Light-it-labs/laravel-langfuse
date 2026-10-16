@@ -36,6 +36,33 @@ final class LangfuseConnector extends Connector
         return Settings::text('langfuse.host');
     }
 
+    /**
+     * The given headers with `langfuse.additional_headers` merged over them, a name in any case
+     * replacing the default, as the Python SDK merges them.
+     *
+     * @param array<string, string> $defaults
+     *
+     * @return array<string, string>
+     */
+    public static function withAdditionalHeaders(array $defaults): array
+    {
+        $additional = Settings::headers('langfuse.additional_headers');
+        $overridden = array_map(strtolower(...), array_keys($additional));
+
+        return [
+            ...array_filter($defaults, static fn (string $name): bool => ! in_array(strtolower($name), $overridden, true), ARRAY_FILTER_USE_KEY),
+            ...$additional,
+        ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    protected function defaultHeaders(): array
+    {
+        return self::withAdditionalHeaders([]);
+    }
+
     protected function defaultAuth(): Authenticator
     {
         return new BasicAuthenticator(

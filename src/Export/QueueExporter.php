@@ -18,12 +18,16 @@ final readonly class QueueExporter implements Exporter
 {
     public function __construct(
         private Dispatcher $dispatcher,
-        private int $maxRequestBytes = OtlpBatches::MAX_REQUEST_BYTES,
+        private int|null $maxRequestBytes = null,
     ) {
     }
 
     public function export(array $spans): void
     {
+        foreach ($spans as $span) {
+            Settings::debug('Langfuse span queued for export.', $span->describe());
+        }
+
         try {
             foreach (OtlpBatches::payloads($spans, $this->maxRequestBytes) as $payload) {
                 $this->dispatcher->dispatch(

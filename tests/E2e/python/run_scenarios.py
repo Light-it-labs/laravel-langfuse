@@ -18,8 +18,11 @@ SCENARIOS = Path(__file__).resolve().parent.parent / "scenarios.json"
 PROMPT_NAME = "e2e/parity-prompt"
 
 
-def node(langfuse, spec, prompt):
+def node(langfuse, spec, prompt, trace_context=None):
     kwargs = {"name": spec["name"], "as_type": spec["type"]}
+
+    if trace_context is not None:
+        kwargs["trace_context"] = trace_context
 
     for key in ("input", "metadata", "version", "model", "model_parameters"):
         if key in spec:
@@ -58,12 +61,18 @@ def node(langfuse, spec, prompt):
 
 def run(langfuse, scenario, prompt):
     propagate = scenario.get("propagate")
+    # A root joining a trace started elsewhere, under a parent this run never exports.
+    trace_context = (
+        {"trace_id": langfuse.create_trace_id(), "parent_span_id": os.urandom(8).hex()}
+        if scenario.get("trace_context") == "with-parent"
+        else None
+    )
 
     if propagate is None:
-        return node(langfuse, scenario["root"], prompt)
+        return node(langfuse, scenario["root"], prompt, trace_context)
 
     with propagate_attributes(**propagate):
-        return node(langfuse, scenario["root"], prompt)
+        return node(langfuse, scenario["root"], prompt, trace_context)
 
 
 def main():

@@ -27,8 +27,9 @@ final class OtlpBatches
      *
      * @return list<array<string, mixed>>
      */
-    public static function payloads(array $spans, int $maxBytes = self::MAX_REQUEST_BYTES): array
+    public static function payloads(array $spans, int|null $maxBytes = null): array
     {
+        $maxBytes ??= Settings::positiveInteger('langfuse.otel_max_batch_size_bytes', self::MAX_REQUEST_BYTES);
         $serviceName = Settings::text('app.name', 'laravel');
         $envelope = strlen(json_encode(OtelTracePayload::wrap([], $serviceName), JSON_THROW_ON_ERROR));
 
@@ -38,7 +39,7 @@ final class OtlpBatches
 
         foreach ($spans as $span) {
             try {
-                $bytes = strlen(json_encode($span->toArray(), JSON_THROW_ON_ERROR));
+                $bytes = strlen(json_encode($span->toArray(), JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE));
             } catch (Throwable $exception) {
                 Log::warning('Dropped a Langfuse span that could not be encoded.', ['reason' => $exception->getMessage()]);
 

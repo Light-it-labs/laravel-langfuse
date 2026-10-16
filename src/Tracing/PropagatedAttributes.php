@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Lightit\Langfuse\Tracing;
 
 use Illuminate\Support\Facades\Log;
+use Lightit\Langfuse\Support\EventSerializer;
 
 /**
  * The Python SDK's `propagate_attributes`: trace-level values stamped on every observation started
@@ -178,9 +179,7 @@ final readonly class PropagatedAttributes
                 continue;
             }
 
-            $encoded = json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
-
-            if ($encoded === false || mb_strlen($encoded) > self::MAX_LENGTH) {
+            if (mb_strlen(EventSerializer::encode($value)) > self::MAX_LENGTH) {
                 self::drop("metadata.{$key}", 'its JSON form is not encodable within ' . self::MAX_LENGTH . ' characters');
 
                 continue;

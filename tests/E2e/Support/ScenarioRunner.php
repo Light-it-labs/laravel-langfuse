@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Lightit\Langfuse\Tests\E2e\Support;
 
+use Lightit\Langfuse\Otel\OtelIds;
 use Lightit\Langfuse\Otel\OtelTimestamp;
 use Lightit\Langfuse\Tracing\Observation;
 use Lightit\Langfuse\Tracing\ObservationLevel;
@@ -59,9 +60,13 @@ final readonly class ScenarioRunner
     public function run(array $scenario): string
     {
         $propagate = $scenario['propagate'] ?? null;
+        // A root joining a trace started elsewhere, under a parent this run never exports.
+        $placement = ($scenario['trace_context'] ?? null) === 'with-parent'
+            ? ['traceId' => OtelIds::traceId(), 'parentObservationId' => OtelIds::spanId()]
+            : [];
 
         if ($propagate === null) {
-            return $this->node($scenario['root'])->traceId;
+            return $this->node($scenario['root'], $placement)->traceId;
         }
 
         return $this->tracer->propagate(
@@ -73,14 +78,15 @@ final readonly class ScenarioRunner
                 version: $propagate['version'] ?? null,
                 traceName: $propagate['trace_name'] ?? null,
             ),
-            fn (): string => $this->node($scenario['root'])->traceId,
+            fn (): string => $this->node($scenario['root'], $placement)->traceId,
         );
     }
 
     /**
      * @param array<string, mixed> $node
+     * @param array{traceId?: string, parentObservationId?: string} $placement
      */
-    private function node(array $node): Observation
+    private function node(array $node, array $placement = []): Observation
     {
         $type = ObservationType::from($node['type']);
         $linked = ($node['prompt'] ?? false) === true && $this->prompt !== null;
@@ -88,6 +94,8 @@ final readonly class ScenarioRunner
         $observation = $this->tracer->startObservation(
             name: $node['name'],
             as: $type,
+            traceId: $placement['traceId'] ?? null,
+            parentObservationId: $placement['parentObservationId'] ?? null,
             input: $node['input'] ?? null,
             metadata: $node['metadata'] ?? null,
             version: $node['version'] ?? null,
