@@ -1,46 +1,49 @@
 # lightit/laravel-langfuse
 
+## Connect your app to Light-it's Langfuse
+
+1. **Ask for a Langfuse organization for your product** on Light-it's Langfuse, https://langfuse.lightitlabs.com.
+2. **Get access through Vanta.** Once it is granted, sign in to https://langfuse.lightitlabs.com.
+3. **Create a project and its API keys** in your organization: open the project, then *Settings → API Keys → Create new API keys*.
+4. **Install the package.** It lives in a private repository, so add it to your app's `composer.json`:
+
+   ```json
+   "repositories": [
+       { "type": "vcs", "url": "https://github.com/Light-it-labs/laravel-langfuse" }
+   ]
+   ```
+
+   ```bash
+   composer require lightit/laravel-langfuse
+   ```
+
+   Composer needs read access to the repository. Locally, your GitHub login is enough (`gh auth login`, or `composer config --global github-oauth.github.com <token>`). In CI, give the job a token that can read it, for example `COMPOSER_AUTH='{"github-oauth":{"github.com":"<token>"}}'`.
+5. **Set the keys** in your app's `.env`:
+
+   ```dotenv
+   LANGFUSE_BASE_URL="https://langfuse.lightitlabs.com"
+   LANGFUSE_PUBLIC_KEY=pk-lf-...
+   LANGFUSE_SECRET_KEY=sk-lf-...
+   LANGFUSE_TRACING_ENVIRONMENT=production   # or staging, local...
+   ```
+
+6. **Run any `laravel/ai` agent.** Its trace shows up in your project. No code changes are needed.
+
+Without both keys, tracing is off and a warning is logged, as in Python. Prompts and model answers are not sent unless you turn content capture on; see [Content capture](#content-capture-is-off-by-default-phi).
+
+## What it is
+
 Langfuse tracing and prompt management for [`laravel/ai`](https://github.com/laravel/ai). It behaves like the official [Langfuse Python SDK](https://langfuse.com/docs/sdk/python) v5: the same traces, attributes, API and configuration, so a Laravel trace reads in Langfuse exactly as a Python one does. It only differs where PHP or Laravel makes Python's behaviour impossible; those differences are listed below.
 
-Install it, set four environment variables, and every `laravel/ai` agent call is traced: the agent, one generation per model call (with input, output, usage and cost), and each tool call.
+Every `laravel/ai` agent call is traced: the agent, one generation per model call (with input, output, usage and cost), and each tool call.
 
-## Requirements
-
-- PHP 8.4+, Laravel 13, `laravel/ai` ^1.2
-- A Langfuse project (Cloud or self-hosted v4)
-
-## Install
-
-The package lives in a private repository. Add it to your app's `composer.json`:
-
-```json
-"repositories": [
-    { "type": "vcs", "url": "https://github.com/Light-it-labs/laravel-langfuse" }
-]
-```
-
-Then install it:
-
-```bash
-composer require lightit/laravel-langfuse
-```
-
-Composer needs access to the repository. Locally, your GitHub login is enough (`gh auth login`, or `composer config --global github-oauth.github.com <token>`). In CI, give the job a token that can read the repository, for example with `COMPOSER_AUTH='{"github-oauth":{"github.com":"<token>"}}'`.
+Requirements: PHP 8.4+, Laravel 13, `laravel/ai` ^1.2.
 
 ## Configure
 
-```dotenv
-LANGFUSE_PUBLIC_KEY=pk-lf-...
-LANGFUSE_SECRET_KEY=sk-lf-...
-LANGFUSE_BASE_URL=https://cloud.langfuse.com   # or your self-hosted URL
-LANGFUSE_TRACING_ENVIRONMENT=production
-```
-
-That's all auto-tracing needs. Without both keys, tracing is off and a warning is logged, as in Python.
-
 ### Content capture is off by default (PHI)
 
-Prompts and completions can contain patient data, so by default only structure, timings, tokens, cost and errors are sent. Turn content on only in projects cleared to send it:
+Prompts and model answers can contain patient data, so by default they are not sent. Langfuse still shows each trace's structure (agent, generations, tools), timings, model, tokens, cost and errors, but the input and output of agents, generations and tools are empty. Turn content on only in projects cleared to send it:
 
 ```dotenv
 LANGFUSE_CAPTURE_CONTENT=true
