@@ -24,7 +24,6 @@ use Lightit\Langfuse\Tracing\ObservedCall;
 use Lightit\Langfuse\Tracing\PropagatedAttributes;
 use Lightit\Langfuse\Tracing\Tracer;
 use RuntimeException;
-use Throwable;
 
 /**
  * The public tracing API behind the `Langfuse` facade, mirroring the Python SDK v5's `@observe`,
@@ -427,8 +426,10 @@ final readonly class Langfuse
     /**
      * Python's `get_trace_url`: the trace's page in the Langfuse UI, for the given trace or the
      * current one. The project id comes from the public API once and is cached. Null without a
-     * trace, or when the lookup fails: unlike Python this logs instead of throwing, because it is
-     * called from app code (log lines, notifications) that tracing must never break.
+     * trace, without keys or without a project; as in Python, a failed lookup throws (Saloon's
+     * request exceptions, where Python raises the API client's errors).
+     *
+     * @throws \Saloon\Exceptions\Request\RequestException|RuntimeException when Langfuse can't be reached or rejects the keys
      */
     public function getTraceUrl(string|null $traceId = null): string|null
     {
@@ -438,14 +439,8 @@ final readonly class Langfuse
             return null;
         }
 
-        try {
-            $project = $this->project();
-            $projectId = $project->id();
-        } catch (Throwable $exception) {
-            Log::warning('Could not look up the Langfuse project for a trace URL.', ['reason' => $exception->getMessage()]);
-
-            return null;
-        }
+        $project = $this->project();
+        $projectId = $project->id();
 
         return $projectId === null ? null : "{$project->baseUrl()}/project/{$projectId}/traces/{$traceId}";
     }

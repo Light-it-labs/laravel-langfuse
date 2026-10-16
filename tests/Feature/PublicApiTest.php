@@ -16,6 +16,7 @@ use Lightit\Langfuse\Support\LangfuseProject;
 use Lightit\Langfuse\Tests\Support\FakePrompt;
 use Lightit\Langfuse\Tests\Support\InMemoryExporter;
 use Lightit\Langfuse\Tracing\Observation;
+use Saloon\Exceptions\Request\Statuses\UnauthorizedException;
 use Saloon\Http\Faking\MockClient;
 use Saloon\Http\Faking\MockResponse;
 
@@ -276,17 +277,15 @@ describe('getTraceUrl', function (): void {
         expect(Cache::get('langfuse.project_id.' . hash('sha256', 'https://langfuse.example.test|pk-lf-test')))->toBe('project-1');
     });
 
-    it('gives null without a trace, without keys, or when the lookup fails', function (): void {
-        Log::spy();
+    it('gives null without a trace or without keys, and throws when the lookup fails, as Python does', function (): void {
         $mock = MockClient::global([GetProjectsRequest::class => MockResponse::make(['message' => 'Unauthorized'], 401)]);
 
         expect(Langfuse::getTraceUrl())->toBeNull()
-            ->and(Langfuse::getTraceUrl('0123456789abcdef0123456789abcdef'))->toBeNull();
+            ->and(fn () => Langfuse::getTraceUrl('0123456789abcdef0123456789abcdef'))->toThrow(UnauthorizedException::class);
 
         Config::set('langfuse.secret_key', '');
 
         expect(Langfuse::getTraceUrl('0123456789abcdef0123456789abcdef'))->toBeNull();
-        Log::shouldHaveReceived('warning')->once();
         $mock->assertSentCount(1);
     });
 });
