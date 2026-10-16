@@ -449,7 +449,7 @@ describe('prompt linking', function (): void {
         Cache::flush();
         Config::set('langfuse.prompts.enabled', true);
         MockClient::global([
-            GetPromptRequest::class => MockResponse::make(['prompt' => 'Managed instructions.', 'version' => 7]),
+            GetPromptRequest::class => MockResponse::make(['name' => 'support-instructions', 'prompt' => 'Managed instructions.', 'version' => 7]),
         ]);
         ManagedAgent::fake(['ok']);
 
@@ -463,8 +463,8 @@ describe('prompt linking', function (): void {
     });
 
     it('links nothing when the instructions are compiled in', function (): void {
-        Context::add('langfuse.prompt_name', 'left-over-from-another-agent');
-        Context::add('langfuse.prompt_version', 3);
+        Context::addHidden('langfuse.prompt_name', 'left-over-from-another-agent');
+        Context::addHidden('langfuse.prompt_version', 3);
         SummarizerAgent::fake(['ok']);
 
         (new SummarizerAgent())->prompt('Hi');
