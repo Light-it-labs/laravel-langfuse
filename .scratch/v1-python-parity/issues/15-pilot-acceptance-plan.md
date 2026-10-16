@@ -53,4 +53,4 @@ The pilot runs `../laravel-langfuse-pilot` against `docker/langfuse` (4.59.0). E
 | Soak: one queue worker, 2,000 traced jobs | 2,000/2,000 traces exported. Memory slope is 3,201 B/job traced and untraced alike: it comes from laravel/ai's fake, the SDK adds none. |
 | Soak: one Octane worker, 2,000 requests | 2,000/2,000 traces with the right `user.id`. Memory flat (8.03 MB traced, 7.27 MB untraced). |
 | Latest Langfuse (4.62.0) | E2e 12/12 and `composer parity` 0 unexpected differences. |
-| More real models | Pending: the 1Password note holds one Azure deployment (gpt-4o-mini), and probing others needs the user to approve 1Password. |
+| More real models | Azure resource from the 1Password note: `gpt-4o` and `gpt-4o-mini` answer and are priced correctly (gpt-4o: 29/8 tokens, $0.000152). `o4-mini`, `gpt-5-mini`, `gpt-5-nano`, `o3-mini` and `gpt-4.1-mini` aren't deployed (404 `DeploymentNotFound`); those failures are traced as ERROR on both the agent and the generation, with the provider's message. Still untested with real calls: a reasoning model, Anthropic cache writes and Gemini thoughts. They need direct provider keys. |
