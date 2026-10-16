@@ -20,7 +20,7 @@ final class AgentRun
 
     public int|null $promptVersion = null;
 
-    /** @var array<int, Observation> Open generations of the current attempt, by step number. */
+    /** @var array<int, GenerationStep> Open generations of the current attempt, by step number. */
     public array $generations = [];
 
     /** @var array<string, Observation> Open tools, by tool invocation id. */
@@ -43,7 +43,7 @@ final class AgentRun
 
     public function __construct(
         public readonly Observation $observation,
-        public readonly bool $activated,
+        public readonly bool $streamed,
         public readonly bool $awaitsSessionId,
     ) {
     }
@@ -82,7 +82,11 @@ final class AgentRun
     {
         $this->settleFailedStep();
 
-        foreach ([...$this->generations, ...$this->tools] as $child) {
+        foreach ($this->generations as $step) {
+            $this->finish($step->observation);
+        }
+
+        foreach ($this->tools as $child) {
             $this->finish($child);
         }
 

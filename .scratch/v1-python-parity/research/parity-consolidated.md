@@ -64,7 +64,14 @@ The rule: match Python exactly, except where PHP or Laravel makes it impossible.
 - **Content capture off by default (PHI)**, instead of `LANGFUSE_OBSERVE_DECORATOR_IO_CAPTURE_ENABLED` defaulting on.
 - **Missing keys stay silent**, invalid settings warn rather than raise, and the environment falls back to `APP_ENV`.
 - **Not applicable to `laravel/ai`:** media upload, multi-project routing, baggage and OTel provider hooks.
-- **Needs an upstream `laravel/ai` change:** a streamed response's `service_tier` and its other response fields.
+- **Needs an upstream `laravel/ai` change:** a streamed response's `service_tier` and its other response fields (Python's streamed-Responses metadata), and a streamed OpenRouter call's reported cost. A streamed call keeps the requested `service_tier` only.
+- **Generation content (gaps 4, 6–10):**
+  - Inlined file bytes in a request body are replaced by `[<mime>, <n> bytes]`; Python uploads them as Langfuse media.
+  - Reasoning items keep `encrypted_content` stripped, as before.
+  - A step whose request is never sent over Laravel's HTTP client (`Agent::fake()`, or a gateway that bypasses it) keeps the rebuilt conversation as input and model parameters derived from the agent's options.
+  - Anthropic, Gemini and other native APIs have no Python integration: their input is the native request body, their parameters and tool calls follow LangChain (`{name, args, id, type: "tool_call"}`), and a failure costs `{"total": 0}`.
+  - `metadata.failed_over` stays on a generation laravel/ai failed over from; Python has no failover.
+  - `completion_start_time` is the moment a streamed response's headers arrive, just ahead of its first event.
 
 ## Decisions taken by the user (2026-10-16)
 

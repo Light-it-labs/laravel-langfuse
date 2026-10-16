@@ -10,8 +10,6 @@ use Laravel\Ai\Contracts\Agent;
 use Laravel\Ai\Contracts\HasTools;
 use Laravel\Ai\Contracts\Tool;
 use Laravel\Ai\Files\File;
-use Laravel\Ai\Gateway\StepResponse;
-use Laravel\Ai\Gateway\TextGenerationOptions;
 use Laravel\Ai\Messages\AssistantMessage;
 use Laravel\Ai\Messages\Message;
 use Laravel\Ai\Messages\ToolResultMessage;
@@ -25,11 +23,13 @@ use Throwable;
 /**
  * @internal Turns laravel/ai's agent objects into what a Langfuse observation carries: messages in
  * the chat shape Langfuse renders, and descriptions of tools and files that never include bytes.
+ * A generation's own content is GenerationPayload's.
  */
 final class AgentPayload
 {
     /**
-     * The messages sent for a step, with the system instructions first, as the provider sees them.
+     * The messages of a step whose request was never seen, such as a faked agent's, with the
+     * system instructions first.
      *
      * @param array<array-key, mixed> $messages
      *
@@ -50,125 +50,6 @@ final class AgentPayload
         }
 
         return $rendered;
-    }
-
-    /**
-     * A step's text; the assistant turn with its tool calls and reasoning when it has any; or, for
-     * the OpenAI Responses API, its output items as the Python SDK records them.
-     *
-     * @return string|array<array-key, mixed>
-     */
-    public static function stepOutput(StepResponse $response): string|array
-    {
-        $responsesOutput = self::responsesOutput($response);
-
-        if ($responsesOutput !== null) {
-            return count($responsesOutput) === 1 ? $responsesOutput[0] : $responsesOutput;
-        }
-
-        $reasoned = $response->reasoning !== '' || ($response->usage->reasoningTokens ?? 0) > 0;
-
-        if ($response->toolCalls === [] && ! $reasoned) {
-            return $response->text;
-        }
-
-        // A reasoning block whenever the model reasoned, as the Python SDK records the Responses
-        // API's reasoning item: the text (an OpenAI summary, Anthropic's thinking, Gemini's
-        // thoughts) when the provider returned it, empty when it only reported the tokens.
-        return array_filter([
-            'role' => 'assistant',
-            'reasoning' => $reasoned ? $response->reasoning : null,
-            'content' => $response->text,
-            'tool_calls' => $response->toolCalls === [] ? null : array_map(self::toolCall(...), $response->toolCalls),
-        ], static fn (mixed $value): bool => $value !== null);
-    }
-
-    /**
-     * The Python SDK records an OpenAI Responses API call's `output` items as they came back: the
-     * `reasoning` item (with its summary when one was requested) and the `message` item. Only the
-     * encrypted reasoning laravel/ai asks for to carry state between steps is left out, as an
-     * opaque blob. Null for other providers and for streams, which keep no raw response.
-     *
-     * @return list<array<array-key, mixed>>|null
-     */
-    private static function responsesOutput(StepResponse $response): array|null
-    {
-        try {
-            $data = $response->raw?->json();
-        } catch (Throwable) {
-            return null;
-        }
-
-        if (! is_array($data) || ($data['object'] ?? null) !== 'response' || ! is_array($data['output'] ?? null) || $data['output'] === []) {
-            return null;
-        }
-
-        $items = [];
-
-        foreach ($data['output'] as $item) {
-            if (is_array($item)) {
-                $items[] = array_diff_key($item, ['encrypted_content' => true]);
-            }
-        }
-
-        return $items === [] ? null : $items;
-    }
-
-    /**
-     * @return array<string, mixed>|null
-     */
-    public static function modelParameters(TextGenerationOptions|null $options, string $provider): array|null
-    {
-        if ($options === null) {
-            return null;
-        }
-
-        try {
-            $providerOptions = $options->providerOptions($provider);
-        } catch (Throwable) {
-            $providerOptions = null;
-        }
-
-        $parameters = array_filter([
-            'max_tokens' => $options->maxTokens,
-            'temperature' => $options->temperature,
-            'top_p' => $options->topP,
-            'max_steps' => $options->maxSteps,
-            'tool_choice' => $options->toolChoice === null
-                ? null
-                : ($options->toolChoice->toolName ?? $options->toolChoice->mode),
-            ...self::flattenReasoningOptions($providerOptions ?? []),
-        ], static fn (mixed $value): bool => $value !== null);
-
-        return $parameters === [] ? null : $parameters;
-    }
-
-    /**
-     * The Python SDK flattens the Responses API's nested `reasoning` and `text` options into
-     * `reasoning_effort`, `reasoning_summary` and `verbosity` model parameters.
-     *
-     * @param array<array-key, mixed> $options
-     *
-     * @return array<string, mixed>
-     */
-    private static function flattenReasoningOptions(array $options): array
-    {
-        $options = array_filter($options, is_string(...), ARRAY_FILTER_USE_KEY);
-        $reasoning = is_array($options['reasoning'] ?? null) ? $options['reasoning'] : null;
-        $text = is_array($options['text'] ?? null) ? $options['text'] : null;
-
-        if ($reasoning !== null) {
-            unset($options['reasoning']);
-            $options['reasoning_effort'] = $reasoning['effort'] ?? null;
-            $options['reasoning_summary'] = $reasoning['summary'] ?? null;
-        }
-
-        if ($text !== null && array_key_exists('verbosity', $text)) {
-            unset($options['text']);
-            $options['verbosity'] = $text['verbosity'];
-        }
-
-        return $options;
     }
 
     /**

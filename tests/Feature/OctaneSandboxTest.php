@@ -56,7 +56,7 @@ it('traces an agent with the request\'s own tracer when served from a cloned app
 
     $spans = collect($exporter->spans())->keyBy('name');
 
-    expect($spans->keys()->sort()->values()->all())->toBe(['SummarizerAgent', 'request'])
+    expect($spans->keys()->sort()->values()->all())->toBe(['OpenAI-generation', 'SummarizerAgent', 'request'])
         ->and($exporter->spans())->toHaveCount(3)
         ->and($spans['SummarizerAgent']['parentSpanId'] ?? null)->not->toBeNull();
 });

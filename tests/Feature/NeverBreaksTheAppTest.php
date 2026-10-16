@@ -10,6 +10,7 @@ use Illuminate\Log\Context\Repository;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Context;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Laravel\Ai\Contracts\Agent;
 use Laravel\Ai\Contracts\HasTools;
@@ -180,6 +181,38 @@ it('streams the same text, consumed fully or abandoned', function (): void {
 
     [$untraced, $broken] = untracedAndBroken(fn () => $consume(true), fn () => SummarizerAgent::fake(['Streamed words.']));
     expect($broken)->toBe($untraced);
+});
+
+it('returns the same answer when the provider is reached over HTTP, streamed or not', function (): void {
+    Config::set('ai.providers.openai.key', 'sk-synthetic');
+
+    // Asks for the tool when tools are offered, and answers once the tool output comes back.
+    $fakes = fn () => Http::fake(function (\Illuminate\Http\Client\Request $request) {
+        $output = str_contains($request->body(), 'function_call_output') || ! isset($request['tools'])
+            ? [['type' => 'message', 'role' => 'assistant', 'content' => [['type' => 'output_text', 'text' => 'In transit.']]]]
+            : [['type' => 'function_call', 'id' => 'fc_1', 'call_id' => 'call_1', 'name' => 'LookupOrder', 'arguments' => '{"order":"A-1001"}']];
+        $response = ['id' => 'resp_1', 'object' => 'response', 'model' => 'gpt-5', 'status' => 'completed', 'output' => $output, 'usage' => ['input_tokens' => 1, 'output_tokens' => 1]];
+
+        return $request['stream'] ?? false
+            ? Http::response('data: '.json_encode(['type' => 'response.output_text.delta', 'delta' => $output[0]['content'][0]['text'] ?? ''])."\n\n".'data: '.json_encode(['type' => 'response.completed', 'response' => $response])."\n\n")
+            : Http::response($response);
+    });
+
+    [$untraced, $broken] = untracedAndBroken(fn () => (new SupportAgent())->prompt('Where is order A-1001?', model: 'gpt-5')->text, $fakes);
+    expect($broken)->toBe($untraced)->toBe('In transit.');
+
+    $streamed = static function (): string {
+        $text = '';
+
+        foreach ((new SummarizerAgent())->stream('Where is order A-1001?', model: 'gpt-5') as $event) {
+            $text .= $event instanceof \Laravel\Ai\Streaming\Events\TextDelta ? $event->delta : '';
+        }
+
+        return $text;
+    };
+
+    [$untraced, $broken] = untracedAndBroken($streamed, $fakes);
+    expect($broken)->toBe($untraced)->toBe('In transit.');
 });
 
 it('passes a failing agent\'s exception through unchanged', function (): void {

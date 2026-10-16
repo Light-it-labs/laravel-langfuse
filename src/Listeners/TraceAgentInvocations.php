@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Lightit\Langfuse\Listeners;
 
 use Closure;
+use Illuminate\Http\Client\Events\RequestSending;
+use Illuminate\Http\Client\Events\ResponseReceived;
 use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\Log;
 use Laravel\Ai\Concerns\RemembersConversations;
@@ -40,6 +42,10 @@ use Throwable;
  * generation that asked for it. A run with nothing active opens its own trace; inside an open
  * observation it nests, as an instrumented call does in the Python SDK.
  *
+ * A generation records the request laravel/ai sends for its step, read from the HTTP client's
+ * events: the one request sent while a step is starting is that step's, because nothing else runs
+ * between `StartingStep` and the provider call.
+ *
  * Every handler swallows its own failures, because tracing must never break the agent it watches.
  * The listener is scoped with the tracer, so a run left unfinished never leaks into the next
  * request or job.
@@ -55,6 +61,12 @@ final class TraceAgentInvocations
      * @var array<string, Observation>
      */
     private array $tools = [];
+
+    /** The step whose request is about to be sent. */
+    private GenerationStep|null $awaitingRequest = null;
+
+    /** The streamed step whose first byte is still to arrive. */
+    private GenerationStep|null $awaitingResponse = null;
 
     public function __construct(
         private readonly Tracer $tracer,
@@ -84,6 +96,8 @@ final class TraceAgentInvocations
             AgentFailed::class => 'handleAgentFailed',
             ToolApprovalRequested::class => 'handleToolApprovalRequested',
             ToolApprovalResolved::class => 'handleToolApprovalResolved',
+            RequestSending::class => 'handleRequestSending',
+            ResponseReceived::class => 'handleResponseReceived',
         ];
     }
 
@@ -119,26 +133,79 @@ final class TraceAgentInvocations
                 return;
             }
 
-            $provider = $event->provider->name();
+            $driver = $event->provider->driver();
+            $api = WireApi::of($driver);
+            $parameters = GenerationPayload::modelParameters($api, GenerationPayload::bodyFromOptions($api, $event->options, $event->provider));
 
-            $run->generations[$event->stepNumber] = $this->tracer->startObservation(
-                name: $run->observation->name,
+            $generation = $this->tracer->startObservation(
+                name: GenerationPayload::name($driver),
                 as: ObservationType::Generation,
                 parent: $run->observation,
                 input: $this->tracer->capturesContent()
                     ? AgentPayload::messages($run->instructions, $event->messages)
                     : null,
-                metadata: [
-                    'step' => $event->stepNumber,
-                    'provider' => $provider,
-                    'invocation_id' => $event->invocationId,
-                ],
                 model: $event->model,
-                modelParameters: AgentPayload::modelParameters($event->options, $provider),
+                modelParameters: $parameters,
                 promptName: $run->promptName,
                 promptVersion: $run->promptVersion,
             );
-            $this->inheritRunSession($run, $run->generations[$event->stepNumber]);
+            $this->inheritRunSession($run, $generation);
+
+            $run->generations[$event->stepNumber] = $this->awaitingRequest = new GenerationStep(
+                $generation,
+                $api,
+                $event->model,
+                $run->streamed,
+                $parameters,
+            );
+        });
+    }
+
+    /**
+     * Records what was sent, in place of the messages the step started with: the exact body, or
+     * Python's view of it for the OpenAI APIs, tools included.
+     */
+    public function handleRequestSending(RequestSending $event): void
+    {
+        $this->guard(function () use ($event): void {
+            $step = $this->awaitingRequest;
+            $body = $step === null ? null : GenerationPayload::requestBody($event->request, $step->model);
+
+            if ($step === null || $body === null) {
+                return;
+            }
+
+            $this->awaitingRequest = null;
+            $step->request = $event->request;
+            $step->modelParameters = GenerationPayload::modelParameters($step->api, $body);
+
+            $step->observation->update(
+                input: $this->tracer->capturesContent() ? GenerationPayload::input($step->api, $body) : null,
+                metadata: GenerationPayload::requestMetadata($step->api, $body),
+                modelParameters: $step->modelParameters,
+            );
+
+            if ($step->streamed) {
+                $this->awaitingResponse = $step;
+            }
+        });
+    }
+
+    /**
+     * A streamed response arrives with its headers, just ahead of its first event: Python's
+     * completion start time is the first chunk's.
+     */
+    public function handleResponseReceived(ResponseReceived $event): void
+    {
+        $this->guard(function () use ($event): void {
+            $step = $this->awaitingResponse;
+
+            if ($step === null || $step->request !== $event->request) {
+                return;
+            }
+
+            $this->awaitingResponse = null;
+            $step->observation->update(completionStartTime: OtelTimestamp::now());
         });
     }
 
@@ -146,25 +213,24 @@ final class TraceAgentInvocations
     {
         $this->guard(function () use ($event): void {
             $run = $this->runs[$event->invocationId] ?? null;
-            $generation = $run?->generations[$event->stepNumber] ?? null;
+            $step = $run === null ? null : $this->settle($run, $event->stepNumber);
 
-            if ($run === null || $generation === null) {
+            if ($run === null || $step === null) {
                 return;
             }
 
-            unset($run->generations[$event->stepNumber]);
-
             $response = $event->response;
-            $usage = UsageDetails::from($response->usage);
 
-            $generation->update(
-                output: $this->tracer->capturesContent() ? AgentPayload::stepOutput($response) : null,
-                metadata: ['finish_reason' => $response->finishReason->value],
+            $step->observation->update(
+                output: $this->tracer->capturesContent() ? GenerationPayload::output($step->api, $response) : null,
+                metadata: GenerationPayload::responseMetadata($step->api, $response, $step->streamed),
                 model: $response->meta->model ?? $event->model,
-                usageDetails: $usage === [] ? null : $usage,
+                modelParameters: GenerationPayload::withServiceTier($step->api, $step->modelParameters, $response),
+                usageDetails: UsageDetails::from($response->usage),
+                costDetails: GenerationPayload::reportedCost($step->api, $response),
             );
 
-            $run->finish($generation);
+            $run->finish($step->observation);
         });
     }
 
@@ -176,14 +242,14 @@ final class TraceAgentInvocations
     {
         $this->guard(function () use ($event): void {
             $run = $this->runs[$event->invocationId] ?? null;
-            $generation = $run?->generations[$event->stepNumber] ?? null;
+            $step = $run === null ? null : $this->settle($run, $event->stepNumber);
 
-            if ($run === null || $generation === null) {
+            if ($run === null || $step === null) {
                 return;
             }
 
-            unset($run->generations[$event->stepNumber]);
-
+            $generation = $step->observation;
+            $generation->update(costDetails: GenerationPayload::failureCost($step->api));
             $generation->fail($event->exception);
             $run->settleFailedStep();
             $run->failedStep = [$generation, OtelTimestamp::now()];
@@ -377,7 +443,7 @@ final class TraceAgentInvocations
             $this->tracer->activate($observation);
         }
 
-        return new AgentRun($observation, activated: ! $streamed, awaitsSessionId: $awaitsSessionId && $observation->recording);
+        return new AgentRun($observation, streamed: $streamed, awaitsSessionId: $awaitsSessionId && $observation->recording);
     }
 
     /**
@@ -447,6 +513,25 @@ final class TraceAgentInvocations
     }
 
     /**
+     * Takes an ended step's generation off the run, and stops waiting for its request.
+     */
+    private function settle(AgentRun $run, int $stepNumber): GenerationStep|null
+    {
+        $step = $run->generations[$stepNumber] ?? null;
+        unset($run->generations[$stepNumber]);
+
+        if ($this->awaitingRequest === $step) {
+            $this->awaitingRequest = null;
+        }
+
+        if ($this->awaitingResponse === $step) {
+            $this->awaitingResponse = null;
+        }
+
+        return $step;
+    }
+
+    /**
      * @param Closure(Observation, bool): void $record
      */
     private function endTool(string $invocationId, string $toolInvocationId, Closure $record): void
@@ -475,7 +560,7 @@ final class TraceAgentInvocations
             unset($this->tools[$toolInvocationId]);
         }
 
-        if ($run->activated) {
+        if (! $run->streamed) {
             $this->tracer->deactivate($run->observation);
         }
 
