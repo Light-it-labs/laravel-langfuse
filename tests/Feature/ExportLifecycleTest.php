@@ -252,3 +252,21 @@ describe('transports', function (): void {
         $mock->assertSentCount(1);
     });
 });
+
+describe('finished work held open', function (): void {
+    it('ends it at the time it finished, without the unended warning', function (): void {
+        $exporter = inMemoryExporter();
+        $tracer = app(Tracer::class);
+        $generation = $tracer->startObservation('step 0');
+        $finished = \Lightit\Langfuse\Otel\OtelTimestamp::now();
+        $generation->finishedAt($finished);
+        usleep(5000);
+
+        WorkLifecycle::finish(app());
+
+        $span = $exporter->span('step 0');
+
+        expect($span['endTimeUnixNano'])->toBe($finished->toNanoString())
+            ->and($span['attributes'])->not->toHaveKey('langfuse.observation.level');
+    });
+});

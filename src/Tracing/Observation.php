@@ -45,6 +45,12 @@ final class Observation
 
     public private(set) OtelTimestamp|null $endTime = null;
 
+    /**
+     * When the work already finished, for an observation held open only so more can still be
+     * written to it (a session id known later, say); the end-of-work safety net ends it here.
+     */
+    public private(set) OtelTimestamp|null $finishedAt = null;
+
     public private(set) bool $tracePublic = false;
 
     public private(set) PropagatedAttributes $propagated;
@@ -184,8 +190,23 @@ final class Observation
             return;
         }
 
-        $this->endTime = $at ?? OtelTimestamp::now();
+        $at ??= OtelTimestamp::now();
+
+        // The tracer may have moved the start up to 1 ms ahead to keep siblings in order, so a
+        // faster observation could otherwise end before it began.
+        $this->endTime = $at->isBefore($this->startTime) ? $this->startTime : $at;
         $this->tracer->ended($this);
+    }
+
+    /**
+     * Records that the work finished at the given time while keeping the observation open, so it
+     * can still be updated and is ended at that time later.
+     */
+    public function finishedAt(OtelTimestamp $at): self
+    {
+        $this->finishedAt = $at;
+
+        return $this;
     }
 
     public function isEnded(): bool

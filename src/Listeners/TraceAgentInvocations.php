@@ -187,6 +187,7 @@ final class TraceAgentInvocations
             $generation->fail($event->exception);
             $run->settleFailedStep();
             $run->failedStep = [$generation, OtelTimestamp::now()];
+            $generation->finishedAt($run->failedStep[1]);
         });
     }
 
@@ -280,6 +281,10 @@ final class TraceAgentInvocations
     {
         $this->guard(function () use ($event): void {
             $run = $this->runs[$event->invocationId] ?? null;
+
+            // A wrapper that returned this run's stream ends with it, and laravel/ai's then() only
+            // reports success.
+            $this->tracer->streamFailed($event->invocationId, $event->exception);
 
             if ($run === null) {
                 return;

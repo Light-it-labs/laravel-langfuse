@@ -6,6 +6,7 @@ namespace Lightit\Langfuse\Tests\Feature;
 
 use Illuminate\Support\Facades\Config;
 use Lightit\Langfuse\Otel\OtelIds;
+use Lightit\Langfuse\Otel\OtelTimestamp;
 use Lightit\Langfuse\Testing\LangfuseFake;
 use Lightit\Langfuse\Testing\RecordedObservation;
 use Lightit\Langfuse\Tracing\Masker;
@@ -91,6 +92,90 @@ describe('nesting', function (): void {
 
         expect($joined->traceId)->toBe('778dab4112683ffb976dfff1d7f333c9')
             ->and($joined->parentId)->toBe('aaaaaaaaaaaaaaaa');
+    });
+
+    it('keeps siblings in order without running more than 1 ms ahead of real time', function (): void {
+        $agent = $this->tracer->startObservation('SupportAgent', ObservationType::Agent);
+        $previous = $agent->startTime->toMilliseconds();
+
+        foreach (range(1, 300) as $i) {
+            $sibling = $agent->startObservation("item-{$i}");
+            $sibling->end();
+            $realAfter = OtelTimestamp::now()->toMilliseconds();
+            $start = $sibling->startTime->toMilliseconds();
+
+            expect($start)->toBeGreaterThanOrEqual($previous)
+                ->and($start)->toBeLessThanOrEqual($realAfter + 1)
+                ->and($sibling->endTime?->isBefore($sibling->startTime))->toBeFalse();
+
+            $previous = $start;
+        }
+    });
+
+    it('moves a sibling that ties with the one before to the next millisecond', function (): void {
+        $agent = $this->tracer->startObservation('SupportAgent', ObservationType::Agent);
+        $moved = false;
+
+        // A sub-millisecond tool and the step after it: repeat until both land in one real ms.
+        foreach (range(1, 200) as $ignored) {
+            $tool = $agent->startObservation('LookupOrder', ObservationType::Tool);
+            $tool->end();
+            $real = OtelTimestamp::now()->toMilliseconds();
+            $step = $agent->startObservation('step');
+            $step->end();
+
+            expect($step->startTime->toMilliseconds())->toBeGreaterThanOrEqual($tool->startTime->toMilliseconds());
+
+            if ($real === $tool->startTime->toMilliseconds() && $step->startTime->toMilliseconds() === $real + 1) {
+                $moved = true;
+            }
+
+            usleep(1500);
+        }
+
+        expect($moved)->toBeTrue();
+    });
+
+    it('never starts a child before its parent', function (): void {
+        $agent = $this->tracer->startObservation('SupportAgent', ObservationType::Agent);
+        $agent->startObservation('first')->end();
+        $parent = $agent->startObservation('wrapper');
+        $child = $parent->startObservation('child');
+
+        expect($child->startTime->isBefore($parent->startTime))->toBeFalse();
+    });
+
+    it('orders events like any other sibling and ends them where they start', function (): void {
+        $root = $this->tracer->startObservation('root');
+        $this->tracer->withActive($root, function (): void {
+            $this->tracer->startObservation('tool')->end();
+            $this->tracer->event('cache-miss');
+        });
+        $event = $this->fake->observations()->firstWhere('name', 'cache-miss');
+
+        expect($event)->not->toBeNull();
+    });
+
+    it('forgets a parent\'s sibling clock once the parent ends, so long-lived processes do not grow', function (): void {
+        foreach (range(1, 50) as $i) {
+            $root = $this->tracer->startObservation("root-{$i}");
+            $root->startObservation('child')->end();
+            $root->end();
+        }
+
+        $clock = (fn (): array => $this->lastSiblingStart)->call($this->tracer);
+
+        expect($clock)->toBe([]);
+    });
+
+    it('leaves an explicit start time alone', function (): void {
+        $agent = $this->tracer->startObservation('SupportAgent', ObservationType::Agent);
+        $first = $agent->startObservation('first');
+        $at = $first->startTime;
+
+        $second = $this->tracer->startObservation('second', parent: $agent, startTime: $at);
+
+        expect($second->startTime)->toBe($at);
     });
 
     it('ignores an invalid external trace id and starts its own trace', function (): void {

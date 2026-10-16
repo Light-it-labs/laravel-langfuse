@@ -339,3 +339,22 @@ describe('fake', function (): void {
         expect(fn () => Langfuse::fake())->toThrow(\LogicException::class);
     });
 });
+
+describe('returned streams that fail', function (): void {
+    it('marks the wrapper ERROR when the stream it returned fails, as Python marks a failing generator', function (): void {
+        \Lightit\Langfuse\Tests\Support\Agents\SummarizerAgent::fake(
+            fn () => throw \Laravel\Ai\Exceptions\RateLimitedException::forProvider('openai'),
+        );
+
+        $stream = Langfuse::observe('chat', fn () => (new \Lightit\Langfuse\Tests\Support\Agents\SummarizerAgent())->stream('notes'));
+
+        expect(fn () => iterator_to_array($stream))->toThrow(\Laravel\Ai\Exceptions\RateLimitedException::class);
+
+        Langfuse::flush();
+        $wrapper = $this->exporter->span('chat');
+
+        expect($wrapper['attributes']['langfuse.observation.level'] ?? null)->toBe('ERROR')
+            ->and($wrapper['status']['code'] ?? null)->toBe(2)
+            ->and(app(Tracer::class)->openObservations())->toBe([]);
+    });
+});

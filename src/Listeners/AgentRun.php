@@ -57,6 +57,7 @@ final class AgentRun
 
         if ($this->awaitsSessionId) {
             $this->finished[] = [$child, $at];
+            $child->finishedAt($at);
 
             return;
         }

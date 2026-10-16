@@ -40,6 +40,24 @@ final readonly class OtelTimestamp
         return new self((int) substr($padded, 0, -9), (int) substr($padded, -9));
     }
 
+    public static function fromMilliseconds(int $milliseconds): self
+    {
+        return new self(intdiv($milliseconds, 1000), ($milliseconds % 1000) * 1_000_000);
+    }
+
+    /**
+     * The precision Langfuse stores and orders observations by.
+     */
+    public function toMilliseconds(): int
+    {
+        return $this->seconds * 1000 + intdiv($this->nanoseconds, 1_000_000);
+    }
+
+    public function isBefore(self $other): bool
+    {
+        return [$this->seconds, $this->nanoseconds] < [$other->seconds, $other->nanoseconds];
+    }
+
     /**
      * Microsecond precision, the most a JavaScript Date or Python datetime on the reading side keeps.
      */

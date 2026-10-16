@@ -23,7 +23,15 @@ final class WorkLifecycle
 {
     public const string UNENDED_MESSAGE = 'Not ended before the request finished';
 
-    private const string OCTANE_REQUEST_TERMINATED = 'Laravel\Octane\Events\RequestTerminated';
+    /**
+     * Octane serves requests, `Octane::concurrently` tasks and ticks each from a clone of the
+     * application, ending each with its own event; the event carries that clone as `sandbox`.
+     */
+    private const array OCTANE_UNITS_TERMINATED = [
+        'Laravel\Octane\Events\RequestTerminated',
+        'Laravel\Octane\Events\TaskTerminated',
+        'Laravel\Octane\Events\TickTerminated',
+    ];
 
     public static function register(Application $app, Dispatcher $events): void
     {
@@ -51,13 +59,12 @@ final class WorkLifecycle
             },
         );
 
-        if (class_exists(self::OCTANE_REQUEST_TERMINATED)) {
-            $events->listen(self::OCTANE_REQUEST_TERMINATED, static function (object $event) use ($app): void {
-                $sandbox = property_exists($event, 'sandbox') ? $event->sandbox : null;
+        // Listening by name costs nothing when Octane isn't installed: the events never fire.
+        $events->listen(self::OCTANE_UNITS_TERMINATED, static function (object $event) use ($app): void {
+            $sandbox = property_exists($event, 'sandbox') ? $event->sandbox : null;
 
-                self::finish($sandbox instanceof Container ? $sandbox : $app);
-            });
-        }
+            self::finish($sandbox instanceof Container ? $sandbox : $app);
+        });
     }
 
     /**
@@ -74,6 +81,13 @@ final class WorkLifecycle
             $tracer = $container->make(Tracer::class);
 
             foreach ($tracer->openObservations() as $observation) {
+                // Finished work held open only to be written to later ends as it finished.
+                if ($observation->finishedAt !== null) {
+                    $observation->end($observation->finishedAt);
+
+                    continue;
+                }
+
                 // An error recorded before the work ended says more than this warning would.
                 if ($observation->level !== ObservationLevel::Error) {
                     $observation->update(level: ObservationLevel::Warning, statusMessage: self::UNENDED_MESSAGE);

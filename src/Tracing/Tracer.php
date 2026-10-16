@@ -49,7 +49,18 @@ final class Tracer
     /** @var array<string, Observation> */
     private array $reserved = [];
 
+    /** @var array<string, Observation> */
+    private array $streamBound = [];
+
     private RemoteParent|null $remoteParent = null;
+
+    /**
+     * The millisecond the latest child of each parent started in, keyed by parent id (or trace id
+     * for roots).
+     *
+     * @var array<string, int>
+     */
+    private array $lastSiblingStart = [];
 
     private float $lastExportAt;
 
@@ -109,6 +120,7 @@ final class Tracer
     ): Observation {
         try {
             [$traceId, $parentId] = $this->placement($parent, $traceId, $parentObservationId);
+            $recording = $this->isEnabled() && $this->keeps($traceId);
 
             $observation = new Observation(
                 tracer: $this,
@@ -117,8 +129,8 @@ final class Tracer
                 parentId: $parentId,
                 name: $name,
                 type: $as,
-                recording: $this->isEnabled() && $this->keeps($traceId),
-                startTime: $startTime ?? OtelTimestamp::now(),
+                recording: $recording,
+                startTime: $startTime ?? ($recording ? $this->siblingOrderedNow($parentId ?? $traceId, $parent ?? $this->current()) : OtelTimestamp::now()),
                 propagated: $this->inheritedPropagation($parent, $traceId, $parentId),
             );
 
@@ -157,10 +169,9 @@ final class Tracer
         ObservationLevel|null $level = null,
         string|null $statusMessage = null,
     ): Observation {
-        $now = OtelTimestamp::now();
-        $event = $this->startObservation($name, ObservationType::Event, input: $input, metadata: $metadata, startTime: $now);
+        $event = $this->startObservation($name, ObservationType::Event, input: $input, metadata: $metadata);
         $event->update(output: $output, level: $level, statusMessage: $statusMessage);
-        $event->end($now);
+        $event->end($event->startTime);
 
         return $event;
     }
@@ -245,6 +256,29 @@ final class Tracer
         } finally {
             $this->propagation = $previous;
         }
+    }
+
+    /**
+     * Ends an observation together with a stream it returned: `streamEnded()` when the stream is
+     * consumed, `streamFailed()` when its run fails, which laravel/ai's `then()` never reports.
+     */
+    public function endWithStream(string $invocationId, Observation $observation): void
+    {
+        $this->streamBound[$invocationId] = $observation;
+    }
+
+    public function streamEnded(string $invocationId): void
+    {
+        unset($this->streamBound[$invocationId]);
+    }
+
+    public function streamFailed(string $invocationId, Throwable $exception): void
+    {
+        $observation = $this->streamBound[$invocationId] ?? null;
+        unset($this->streamBound[$invocationId]);
+
+        $observation?->fail($exception);
+        $observation?->end();
     }
 
     /**
@@ -341,7 +375,12 @@ final class Tracer
      */
     public function ended(Observation $observation): void
     {
-        unset($this->open[$observation->id]);
+        unset($this->open[$observation->id], $this->lastSiblingStart[$observation->id]);
+
+        if ($observation->parentId === null) {
+            unset($this->lastSiblingStart[$observation->traceId]);
+        }
+
         $this->deactivate($observation);
 
         if (! $observation->recording) {
@@ -411,6 +450,28 @@ final class Tracer
         }
 
         return $parent === null ? [OtelIds::traceId(), null] : [$parent->traceId, $parent->id];
+    }
+
+    /**
+     * Langfuse stores times to the millisecond and breaks a tie between siblings arbitrarily, so a
+     * sub-millisecond tool and the step after it can read out of order. A child starting in the same
+     * millisecond as its latest sibling, or before its parent's (possibly moved) start, is moved to
+     * the next millisecond, but never more than 1 ms past the real time: siblings started faster
+     * than one per millisecond may still tie, rather than drift away from when they ran.
+     */
+    private function siblingOrderedNow(string $parentKey, Observation|null $parent): OtelTimestamp
+    {
+        $now = OtelTimestamp::now();
+        $real = $now->toMilliseconds();
+        $wanted = max(
+            ($this->lastSiblingStart[$parentKey] ?? $real - 1) + 1,
+            $parent !== null && $parent->id === $parentKey ? $parent->startTime->toMilliseconds() : $real,
+        );
+        $start = max($real, min($wanted, $real + 1));
+
+        $this->lastSiblingStart[$parentKey] = max($start, $this->lastSiblingStart[$parentKey] ?? $start);
+
+        return $start === $real ? $now : OtelTimestamp::fromMilliseconds($start);
     }
 
     /**

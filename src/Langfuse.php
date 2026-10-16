@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Lightit\Langfuse;
 
 use Closure;
-use Illuminate\Contracts\Container\Container;
+use Illuminate\Container\Container;
 use Illuminate\Support\Facades\Log;
 use Laravel\Ai\Responses\StreamableAgentResponse;
 use Laravel\Ai\Responses\StreamedAgentResponse;
@@ -22,14 +22,13 @@ use Throwable;
 /**
  * The public tracing API behind the `Langfuse` facade, mirroring the Python SDK v5's `@observe`,
  * `start_observation` and `propagate_attributes` with closures in place of decorators and context
- * managers. The tracer is resolved on every call because it is scoped to the unit of work, while
- * this manager may outlive it.
+ * managers. Every call resolves from the current container rather than one captured at
+ * construction: the tracer is scoped to the unit of work, and under Octane this manager can be
+ * built at boot (by `mask()` in a service provider, say) and then shared by every request's clone
+ * of the application.
  */
 final readonly class Langfuse
 {
-    public function __construct(private Container $app)
-    {
-    }
 
     /**
      * Python's `@observe`: runs the callback with a new observation current, so laravel/ai calls and
@@ -238,7 +237,7 @@ final readonly class Langfuse
      */
     public function mask(Closure $mask): void
     {
-        $this->app->make(Masker::class)->using($mask);
+        Container::getInstance()->make(Masker::class)->using($mask);
     }
 
     /**
@@ -247,13 +246,17 @@ final readonly class Langfuse
      */
     private function endAfterStream(Tracer $tracer, Observation $observation, StreamableAgentResponse $response): void
     {
-        $tracer->reserveParent($response->invocationId, $observation);
+        $invocationId = $response->invocationId;
 
-        $response->then(static function (StreamedAgentResponse $streamed) use ($tracer, $observation): void {
+        $tracer->reserveParent($invocationId, $observation);
+        $tracer->endWithStream($invocationId, $observation);
+
+        $response->then(static function (StreamedAgentResponse $streamed) use ($tracer, $observation, $invocationId): void {
             if ($tracer->capturesContent()) {
                 $observation->update(output: $streamed->text);
             }
 
+            $tracer->streamEnded($invocationId);
             $observation->end();
         });
     }
@@ -275,6 +278,6 @@ final readonly class Langfuse
 
     private function tracer(): Tracer
     {
-        return $this->app->make(Tracer::class);
+        return Container::getInstance()->make(Tracer::class);
     }
 }

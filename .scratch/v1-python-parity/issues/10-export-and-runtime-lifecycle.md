@@ -62,3 +62,18 @@ The buffer is capped at 2048 observations. When it is full, the oldest is droppe
   - `OtelEncodingTest` pins all of this.
 
 **E10. `flush()`** synchronously exports every ended, buffered observation. Open ones aren't exported. It is the call for tests and long-lived CLI loops.
+
+**E11. Sibling ordering (added after the pilot; a known difference from Python).** Langfuse stores times to the millisecond and breaks ties between siblings arbitrarily, so a sub-millisecond tool could read after the step that followed it.
+- When a recording observation starts in the same millisecond as its latest sibling, or before its parent's start, the tracer moves the start to the next millisecond. It never moves more than 1 ms past the real time, so siblings started faster than one per millisecond may still tie.
+- An end time never precedes its start.
+- Explicit start times are left alone. Events take the same ordering and end where they start.
+- The per-parent clock is dropped when the parent ends.
+- Python never moves timestamps, so a differential comparison must tolerate up to 1 ms on start and end times.
+
+**E12. Units of work under Octane (added after the code review).**
+- `RequestTerminated`, `TaskTerminated` and `TickTerminated` all finish the unit's tracer, so `Octane::concurrently` tasks and ticks export their own traces.
+- Listeners and the `Langfuse` manager resolve the tracer from the current container on every call. The dispatcher, or a manager built at boot by `Langfuse::mask()`, never pins the original application's tracer.
+
+**E6 refinement (code review).**
+- Finished work held open only so it can still be written to (W8's session stamping, a failed failover attempt) ends at the time it finished, with no WARNING.
+- A wrapper whose returned stream fails ends at ERROR, because laravel/ai's `then()` reports only success.
