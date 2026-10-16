@@ -27,8 +27,7 @@ final class ExportTracesRequest extends Request implements HasBody
     public const INGESTION_VERSION = '4';
 
     /**
-     * A failed batch is logged and dropped, as in the Python SDK: retrying with the connector's
-     * backoff would hold the end of a request or job for seconds per batch.
+     * One try per request: HttpExporter retries the batch the way OpenTelemetry's exporter does.
      */
     public int|null $tries = 1;
 
@@ -39,8 +38,10 @@ final class ExportTracesRequest extends Request implements HasBody
     /**
      * @param array<string, mixed> $payload
      */
-    public function __construct(private readonly array $payload)
-    {
+    public function __construct(
+        private readonly array $payload,
+        private readonly float|null $timeoutSeconds = null,
+    ) {
     }
 
     public const DEFAULT_PATH = '/api/public/otel/v1/traces';
@@ -69,9 +70,12 @@ final class ExportTracesRequest extends Request implements HasBody
         return min(2.0, $this->getRequestTimeout());
     }
 
+    /**
+     * What is left of the export's deadline, else `langfuse.timeout`.
+     */
     public function getRequestTimeout(): float
     {
-        return Settings::number('langfuse.timeout', 5.0, 0.1, 300.0);
+        return $this->timeoutSeconds ?? Settings::number('langfuse.timeout', 5.0, 0.1, 300.0);
     }
 
     /**

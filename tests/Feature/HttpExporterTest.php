@@ -6,6 +6,7 @@ namespace Lightit\Langfuse\Tests\Feature;
 
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Sleep;
 use Lightit\Langfuse\Export\ExportPause;
 use Lightit\Langfuse\Export\HttpExporter;
 use Lightit\Langfuse\Export\OtlpBatches;
@@ -61,6 +62,8 @@ function sentSpanNames(Response $response): array
 beforeEach(function (): void {
     Config::set('langfuse.host', 'http://langfuse.test');
     Config::set('app.name', 'pilot');
+    $this->freezeTime();
+    Sleep::fake(syncWithCarbon: true);
 });
 
 afterEach(function (): void {
@@ -121,25 +124,61 @@ it('sends nothing for an empty batch', function (): void {
     $mock->assertNothingSent();
 });
 
-it('logs a failed export once and does not retry it', function (): void {
+it('retries a transient failure as OpenTelemetry does, within langfuse.timeout in all', function (): void {
     Log::spy();
     $mock = MockClient::global([ExportTracesRequest::class => MockResponse::make([], 503)]);
 
     app(HttpExporter::class)->export([exportedSpan()]);
 
-    $mock->assertSentCount(1);
-    Log::shouldHaveReceived('warning')->with('Could not export traces to Langfuse.', ['status' => 503])->once();
+    // 1 s and 2 s waits fit the default 5 s; the ~4 s one would pass the deadline.
+    $mock->assertSentCount(3);
+    Log::shouldHaveReceived('warning')->withArgs(fn (string $message): bool => str_starts_with($message, 'Transient error Service Unavailable encountered while exporting span batch, retrying in '))->twice();
+    Log::shouldHaveReceived('error')->with('Failed to export span batch due to timeout, max retries or shutdown.')->once();
 });
 
-it('logs and swallows a connection failure', function (): void {
-    Log::spy();
-    MockClient::global([ExportTracesRequest::class => MockResponse::make([], 200)->throw(
-        fn ($pending) => new \Saloon\Exceptions\Request\FatalRequestException(new \RuntimeException('refused'), $pending),
-    )]);
+it('gives each retry only what is left of the deadline', function (): void {
+    $mock = MockClient::global([MockResponse::make([], 503), MockResponse::make([], 200)]);
 
     app(HttpExporter::class)->export([exportedSpan()]);
 
-    Log::shouldHaveReceived('warning')->with('Could not export traces to Langfuse.', ['reason' => 'refused'])->once();
+    $timeouts = array_map(fn (Response $response): float => sentPending($response)->config()->get('timeout'), $mock->getRecordedResponses());
+
+    expect($timeouts[0])->toBe(5.0)
+        ->and($timeouts[1])->toBeLessThan(4.2)->toBeGreaterThan(3.8);
+});
+
+it('waits what Retry-After asks when that fits the deadline', function (): void {
+    $mock = MockClient::global([MockResponse::make([], 429, ['Retry-After' => '3']), MockResponse::make([], 200)]);
+
+    app(HttpExporter::class)->export([exportedSpan()]);
+
+    $mock->assertSentCount(2);
+    Sleep::assertSequence([Sleep::for(3)->seconds()]);
+});
+
+it('does not retry a status OpenTelemetry treats as final', function (): void {
+    Log::spy();
+    $mock = MockClient::global([ExportTracesRequest::class => MockResponse::make([], 500)]);
+
+    app(HttpExporter::class)->export([exportedSpan()]);
+
+    $mock->assertSentCount(1);
+    Log::shouldHaveReceived('error')->with('Failed to export span batch code: 500, reason: Internal Server Error')->once();
+});
+
+it('retries and then swallows a connection failure', function (): void {
+    Log::spy();
+    $attempts = 0;
+    MockClient::global([ExportTracesRequest::class => function (PendingRequest $pending) use (&$attempts): never {
+        $attempts++;
+
+        throw new \Saloon\Exceptions\Request\FatalRequestException(new \RuntimeException('refused'), $pending);
+    }]);
+
+    app(HttpExporter::class)->export([exportedSpan()]);
+
+    expect($attempts)->toBe(3);
+    Log::shouldHaveReceived('error')->with('Failed to export span batch due to timeout, max retries or shutdown.')->once();
 });
 
 describe('batch splitting', function (): void {
@@ -196,20 +235,21 @@ describe('batch splitting', function (): void {
 
         $mock->assertSentCount(2);
         expect(sentSpanNames($mock->getLastResponse()))->toBe(['two']);
-        Log::shouldHaveReceived('warning')->with('Could not export traces to Langfuse.', ['status' => 400])->once();
+        Log::shouldHaveReceived('error')->with('Failed to export span batch code: 400, reason: Bad Request')->once();
     });
 
     it('pauses exports after Langfuse fails, so an outage costs one timeout rather than one per request', function (): void {
         Log::spy();
         $spans = [exportedSpan('one', '00f067aa0ba90201'), exportedSpan('two', '00f067aa0ba90202')];
         $oneSpan = strlen(json_encode(OtelTracePayload::wrap([$spans[0]], 'pilot'), JSON_THROW_ON_ERROR));
-        $mock = MockClient::global([MockResponse::make([], 503), MockResponse::make([], 200), MockResponse::make([], 200)]);
+        $mock = MockClient::global([...array_fill(0, 3, MockResponse::make([], 503)), MockResponse::make([], 200), MockResponse::make([], 200)]);
         $exporter = new HttpExporter(app(LangfuseConnector::class), app(ExportPause::class), maxRequestBytes: $oneSpan);
 
         $exporter->export($spans);
         $exporter->export([exportedSpan('three', '00f067aa0ba90203')]);
 
-        $mock->assertSentCount(1);
+        // The first batch's three tries; the rest wait out the pause.
+        $mock->assertSentCount(3);
         Log::shouldHaveReceived('warning')
             ->with('Langfuse export is paused after a failure; dropping observations until it resumes.', \Mockery::any())
             ->once();
@@ -218,7 +258,7 @@ describe('batch splitting', function (): void {
         // Same-length name, so it fits the one-span request cap.
         $exporter->export([exportedSpan('six', '00f067aa0ba90204')]);
 
-        $mock->assertSentCount(2);
+        $mock->assertSentCount(4);
         expect(sentSpanNames($mock->getLastResponse()))->toBe(['six']);
     });
 
@@ -232,7 +272,7 @@ describe('batch splitting', function (): void {
 
     it('can be switched off', function (): void {
         Config::set('langfuse.export_pause_seconds', 0);
-        $mock = MockClient::global([MockResponse::make([], 503), MockResponse::make([], 200)]);
+        $mock = MockClient::global([MockResponse::make([], 500), MockResponse::make([], 200)]);
         $exporter = new HttpExporter(app(LangfuseConnector::class), app(ExportPause::class));
 
         $exporter->export([exportedSpan('one', '00f067aa0ba90201')]);
