@@ -19,7 +19,7 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 beforeEach(function (): void {
     Config::set('langfuse.public_key', 'pk-lf-test');
     Config::set('langfuse.secret_key', 'sk-lf-test');
-    Config::set('app.env', 'testing');
+    Config::set('langfuse.environment', 'testing');
 
     $this->exporter = new InMemoryExporter();
     app()->instance(Exporter::class, $this->exporter);

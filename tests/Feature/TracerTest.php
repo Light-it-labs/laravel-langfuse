@@ -43,7 +43,7 @@ function wireSpan(Observation $observation, string|null $environment = 'testing'
 }
 
 beforeEach(function (): void {
-    Config::set('app.env', 'testing');
+    Config::set('langfuse.environment', 'testing');
 
     $this->fake = LangfuseFake::install();
     $this->tracer = app(Tracer::class);
@@ -382,8 +382,9 @@ describe('encoding', function (): void {
         expect(wireSpan($observation))->not->toHaveKey('status');
     });
 
-    it('lets a propagated environment win over the configured one, and drops an invalid app env', function (): void {
-        Config::set('app.env', 'Production Server');
+    it('lets a propagated environment win over the configured one, and never reads the app env', function (): void {
+        Config::set('app.env', 'production');
+        Config::set('langfuse.environment', null);
 
         $plain = $this->tracer->startObservation('plain');
         $plain->end();

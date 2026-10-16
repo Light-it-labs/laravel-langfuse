@@ -24,7 +24,7 @@ beforeEach(function (): void {
     Config::set('langfuse.secret_key', 'sk-lf-test');
     Config::set('langfuse.host', 'https://langfuse.example.test/');
     Config::set('langfuse.base_url', 'https://langfuse.example.test/');
-    Config::set('app.env', 'testing');
+    Config::set('langfuse.environment', 'testing');
 
     $this->exporter = new InMemoryExporter();
     app()->instance(Exporter::class, $this->exporter);

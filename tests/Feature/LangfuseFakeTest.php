@@ -74,7 +74,7 @@ describe('recording', function (): void {
 
     it('decodes an observation into its read-back shape', function (): void {
         Config::set('langfuse.release', 'abc123');
-        Config::set('app.env', 'testing');
+        Config::set('langfuse.environment', 'testing');
         $fake = LangfuseFake::install();
 
         $agent = fakedTracer()->propagate(

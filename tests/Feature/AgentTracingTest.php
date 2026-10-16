@@ -97,7 +97,7 @@ beforeEach(function (): void {
     Config::set('langfuse.public_key', 'pk-lf-test');
     Config::set('langfuse.secret_key', 'sk-lf-test');
     Config::set('langfuse.capture_content', true);
-    Config::set('app.env', 'testing');
+    Config::set('langfuse.environment', 'testing');
     Context::flush();
 
     $this->exporter = new InMemoryExporter();

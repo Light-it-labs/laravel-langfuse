@@ -12,7 +12,7 @@ return [
     'host' => env('LANGFUSE_BASE_URL') ?: (env('LANGFUSE_HOST') ?: 'https://cloud.langfuse.com'),
     'public_key' => env('LANGFUSE_PUBLIC_KEY', ''),
     'secret_key' => env('LANGFUSE_SECRET_KEY', ''),
-    // Null falls back to APP_ENV when Langfuse accepts it (lowercase letters, digits, - and _).
+    // Sent as given, as in the Python SDK; unset, Langfuse files traces under "default".
     'environment' => env('LANGFUSE_TRACING_ENVIRONMENT'),
     // Else the commit the CI or host exposes, checked in the Python SDK's order.
     'release' => env('LANGFUSE_RELEASE') ?: (env('RENDER_GIT_COMMIT')

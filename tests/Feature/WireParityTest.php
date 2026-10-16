@@ -40,7 +40,7 @@ function wireAttributes(Observation $observation): array
 }
 
 beforeEach(function (): void {
-    Config::set('app.env', 'testing');
+    Config::set('langfuse.environment', 'testing');
 
     $this->fake = LangfuseFake::install();
     $this->tracer = app(Tracer::class);

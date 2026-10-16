@@ -6,7 +6,6 @@ namespace Lightit\Langfuse\Support;
 
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Log;
-use Lightit\Langfuse\Tracing\PropagatedAttributes;
 
 /**
  * Reads the package's settings without ever throwing. Laravel's typed readers throw on a value of
@@ -74,21 +73,14 @@ final class Settings
     }
 
     /**
-     * `LANGFUSE_TRACING_ENVIRONMENT`, else the app's environment when Langfuse would accept it;
-     * otherwise none, and Langfuse files the trace under its own "default".
+     * `LANGFUSE_TRACING_ENVIRONMENT` as given, like the Python SDK; unset, Langfuse files the trace
+     * under its own "default".
      */
     public static function environment(): string|null
     {
-        $configured = Config::get('langfuse.environment');
-        $environment = is_string($configured) && $configured !== '' ? $configured : Config::get('app.env');
+        $environment = Config::get('langfuse.environment');
 
-        if (! is_string($environment)) {
-            return null;
-        }
-
-        $environment = strtolower($environment);
-
-        return PropagatedAttributes::isValidEnvironment($environment) ? $environment : null;
+        return is_string($environment) && $environment !== '' ? $environment : null;
     }
 
     public static function release(): string|null
