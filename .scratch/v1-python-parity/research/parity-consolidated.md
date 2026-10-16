@@ -62,17 +62,16 @@ The rule: match Python exactly, except where PHP or Laravel makes it impossible.
   - The prompt cache is Laravel's shared cache plus `defer()`, instead of a process cache with refresh threads.
 - **Encoding:** OTLP/JSON instead of protobuf, and our own instrumentation scope.
 - **Content capture off by default (PHI)**, instead of `LANGFUSE_OBSERVE_DECORATOR_IO_CAPTURE_ENABLED` defaulting on.
-- **Missing keys stay silent**, invalid settings warn rather than raise, and the environment falls back to `APP_ENV`.
+- **Invalid settings warn and use their default** where Python raises at client start: PHP has no process start to fail at, so raising would fail every request instead of one deploy.
 - **Not applicable to `laravel/ai`:** media upload, multi-project routing, baggage and OTel provider hooks.
 - **Needs an upstream `laravel/ai` change:** a streamed response's `service_tier` and its other response fields (Python's streamed-Responses metadata), and a streamed OpenRouter call's reported cost. A streamed call keeps the requested `service_tier` only.
 - **Wire and config (closed #2, #3, #11, #12, #13, #19 and the wire parts of #20):**
   - `LANGFUSE_DEBUG` logs each span's name and ids and each export's status, never the attributes Python's debug line prints, since those carry content (PHI).
-  - The 128-attribute cap is fixed (no `OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT`) and applied once when the span is encoded rather than per write, so its warning can repeat if a span is encoded twice.
+  - The attribute limit is applied once when the span is encoded rather than per write, so its warning can repeat if a span is encoded twice.
   - `LANGFUSE_OTEL_TRACES_EXPORT_PATH` is joined to the host with one slash; Python's f-string doubles a leading slash.
   - An empty `LANGFUSE_HOST` falls back to Langfuse Cloud; Python would use the empty string and fail every request.
   - Serializer: a plain object is its public properties (Python's `vars()` includes private ones), and an empty PHP array is `[]` where Python's empty dict is `{}`. A zero-offset `DateTime` is `Z` only in a UTC-named zone.
 - **Public API and observe (session B, gaps 1, 14-18, 20 observe parts, 22 `prompt:`):**
-  - `getTraceUrl()` logs and returns null when the project lookup fails; Python raises. It is called from app code paths that tracing must not break. `authCheck()` raises as Python does.
   - A generator returned from `observe` that is never iterated ends at the end of the request or job with WARNING (E6). PHP runs no code when an unstarted generator is destroyed. A generator abandoned mid-way ends at once with its partial output, as Python's does.
   - A Symfony `StreamedResponse` has no body iterator, so its captured output is what its callback writes, read through an output buffer.
   - The exception class in a `startAsCurrentObservation` status message is PHP's (`RuntimeException: …` where Python writes `RuntimeError: …`). Both read back as level ERROR.
@@ -85,6 +84,10 @@ The rule: match Python exactly, except where PHP or Laravel makes it impossible.
   - Anthropic, Gemini and other native APIs have no Python integration: their input is the native request body, their parameters and tool calls follow LangChain (`{name, args, id, type: "tool_call"}`), and a failure costs `{"total": 0}`.
   - `metadata.failed_over` stays on a generation laravel/ai failed over from; Python has no failover.
   - `completion_start_time` is the moment a streamed response's headers arrive, just ahead of its first event.
+
+- **Aligned with Python after the merge (2026-10-16):** the environment is `LANGFUSE_TRACING_ENVIRONMENT` as given (no `APP_ENV` fallback); a missing key logs Python's start-up warning; the metadata limit reads `OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT` / `OTEL_ATTRIBUTE_COUNT_LIMIT`; `getTraceUrl()` throws when the lookup fails; `langfuse.prompts.enabled` is gone, and a missing key raises Python's "SDK is not correctly initialized"; the public API retries as Python's generated client does (so a prompt 5xx is tried 9 times); each export batch is retried as OpenTelemetry's OTLP HTTP exporter does, within `langfuse.timeout`.
+- **Still to decide (user):** the instrumentation scope (see below) and the sibling tie-break, which the user asked for but Python does not do.
+- **Scope identity:** Langfuse 4.59 treats a scope named `langfuse-sdk*` as an official SDK: it stops copying `attributes.*` into metadata and, only for an SDK identified as Python ≥ 5 or JavaScript ≥ 6 (header `x-langfuse-sdk-name` or `telemetry.sdk.language`, plus the scope version), decodes per-key metadata the same way. Identical server processing therefore means presenting as the Python SDK.
 
 ## Decisions taken by the user (2026-10-16)
 
