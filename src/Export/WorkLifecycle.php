@@ -33,6 +33,12 @@ final class WorkLifecycle
             self::finish($app);
         });
 
+        // A client that disconnects mid-response makes PHP abort the script, and Laravel's terminating
+        // callbacks never run; shutdown functions still do. Finishing twice is a no-op.
+        register_shutdown_function(static function () use ($app): void {
+            self::finish($app);
+        });
+
         // A `sync` job runs inside the request or command that dispatched it, whose work is still
         // open; that unit's own end drains it. A failed attempt that will be retried only raises
         // JobExceptionOccurred, and the worker resets the scoped tracer before the retry.

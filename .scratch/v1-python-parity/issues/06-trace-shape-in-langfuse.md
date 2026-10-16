@@ -48,6 +48,8 @@ A sub-agent is an `agent` nested under its `tool` observation, never under the g
 
 **Errors.** The level is ERROR and the status message is the exception message. Agent-level failure (`AgentFailed`) marks the agent observation as ERROR as well.
 
+**Observed in the pilot on 4.59.0:** the server moves the agent observation's `metadata.tools` into its input, shown as `{prompt, tools}` (just `{tools}` with capture off), which is how the UI renders tool definitions. No change needed.
+
 **Content capture off.** Every input, output and message drops out. The hierarchy, names, models, parameters, usage, cost, timings, levels and status messages stay.
 
 Verified in the UI: the hierarchy renders, the AGENT, GENERATION and TOOL types render, cost is computed per generation including `input_cache_read`, and propagated `user.id`, `session.id`, metadata and version show on the trace.
