@@ -29,7 +29,10 @@
         "laravel": {
             "providers": [
                 "Lightit\\Langfuse\\LangfuseServiceProvider"
-            ]
+            ],
+            "aliases": {
+                "Langfuse": "Lightit\\Langfuse\\Facades\\Langfuse"
+            }
         }
     },
     "scripts": {

@@ -43,6 +43,8 @@ final class Tracer
     /** @var array<string, Observation> */
     private array $reserved = [];
 
+    private RemoteParent|null $remoteParent = null;
+
     public function __construct(
         private readonly Exporter $exporter,
         private readonly Masker $masker,
@@ -104,7 +106,7 @@ final class Tracer
                 parentId: $parentId,
                 name: $name,
                 type: $as,
-                recording: $this->isEnabled() && Sampler::keeps($traceId, $this->sampleRate()),
+                recording: $this->isEnabled() && $this->keeps($traceId),
                 startTime: $startTime ?? OtelTimestamp::now(),
                 propagated: $this->inheritedPropagation($parent, $traceId, $parentId),
             );
@@ -253,6 +255,41 @@ final class Tracer
     }
 
     /**
+     * Continues a trace from another process, as a queued job does with the trace open at dispatch:
+     * while nothing is active here, new observations nest under the remote parent and take its
+     * sampling verdict, and the propagated attributes are in force as the outermost scope.
+     */
+    public function continueTrace(RemoteParent|null $parent, PropagatedAttributes $propagation): void
+    {
+        $this->remoteParent = $parent;
+        $this->propagation = $propagation;
+    }
+
+    public function remoteParent(): RemoteParent|null
+    {
+        return $this->remoteParent;
+    }
+
+    /**
+     * What another process needs to continue the trace open here: the current observation, else the
+     * remote parent this process continues. Null when nothing is open or tracing is off.
+     */
+    public function traceContext(): RemoteParent|null
+    {
+        if (! $this->isEnabled()) {
+            return null;
+        }
+
+        $current = $this->current();
+
+        if ($current === null || ! OtelIds::isSpanId($current->id)) {
+            return $this->remoteParent;
+        }
+
+        return new RemoteParent($current->traceId, $current->id, $current->recording);
+    }
+
+    /**
      * Observations started and not yet ended, oldest first.
      *
      * @return list<Observation>
@@ -333,18 +370,37 @@ final class Tracer
 
         $parent ??= $this->current();
 
+        if ($parent === null && $this->remoteParent !== null) {
+            return [$this->remoteParent->traceId, $this->remoteParent->observationId];
+        }
+
         return $parent === null ? [OtelIds::traceId(), null] : [$parent->traceId, $parent->id];
     }
 
     /**
+     * A trace continued from another process keeps the verdict it was given there.
+     */
+    private function keeps(string $traceId): bool
+    {
+        if ($this->remoteParent?->traceId === $traceId) {
+            return $this->remoteParent->sampled;
+        }
+
+        return Sampler::keeps($traceId, $this->sampleRate());
+    }
+
+    /**
      * A child inherits its parent's trace attributes as well as the scope in force, so work that
-     * resumes after the scope has closed (a deferred stream, say) still carries them.
+     * resumes after the scope has closed (a deferred stream, say) still carries them. While the
+     * parent is active the scope in force is authoritative, as in Python, so an inner scope that has
+     * closed doesn't leak into later siblings through what it stamped on the parent.
      */
     private function inheritedPropagation(Observation|null $parent, string $traceId, string|null $parentId): PropagatedAttributes
     {
         $parent ??= $this->current();
 
-        if ($parent === null || $parent->traceId !== $traceId || $parent->id !== $parentId) {
+        if ($parent === null || $parent->traceId !== $traceId || $parent->id !== $parentId
+            || in_array($parent, $this->stack, true)) {
             return $this->propagation;
         }
 
