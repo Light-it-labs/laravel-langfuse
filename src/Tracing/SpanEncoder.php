@@ -10,17 +10,13 @@ use Lightit\Langfuse\Otel\OtelSpan;
 use Lightit\Langfuse\Otel\OtelStatusCode;
 use Lightit\Langfuse\Otel\OtelTimestamp;
 use Lightit\Langfuse\Support\EventSerializer;
+use Lightit\Langfuse\Support\Settings;
 
 /**
  * Renders an ended observation as the OTLP span the Python SDK v5 would send for it.
  */
 final readonly class SpanEncoder
 {
-    /**
-     * OpenTelemetry's default `max_span_attributes`, which the Python SDK keeps.
-     */
-    public const int MAX_ATTRIBUTES = 128;
-
     /**
      * Keys the Python SDK keeps a slot for, ahead of metadata, while they may still be written.
      */
@@ -148,10 +144,16 @@ final readonly class SpanEncoder
                 : LangfuseAttributes::OBSERVATION_METADATA_PREFIX . $key] = EventSerializer::encode($value);
         }
 
+        $limit = Settings::spanAttributeLimit();
+
+        if ($limit === null) {
+            return $metadata;
+        }
+
         $reserved = $observation->type->isGenerationLike()
             ? [...self::RESERVED_KEYS, ...self::RESERVED_GENERATION_KEYS]
             : self::RESERVED_KEYS;
-        $free = max(0, self::MAX_ATTRIBUTES - count($attributes) - count(array_diff($reserved, array_keys($attributes))));
+        $free = max(0, $limit - count($attributes) - count(array_diff($reserved, array_keys($attributes))));
 
         if (count($metadata) <= $free) {
             return $metadata;
@@ -163,7 +165,7 @@ final readonly class SpanEncoder
             "Dropped %d metadata key(s) from observation '%s' to stay within the span attribute limit of %d. Dropped keys include: %s",
             count($dropped),
             EventSerializer::scrub($observation->name),
-            self::MAX_ATTRIBUTES,
+            $limit,
             EventSerializer::scrub(implode(', ', array_map(
                 static fn (string $key): string => str_replace(LangfuseAttributes::OBSERVATION_METADATA_PREFIX, '', $key),
                 array_slice($dropped, 0, 5),

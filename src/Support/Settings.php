@@ -14,6 +14,8 @@ use Illuminate\Support\Facades\Log;
  */
 final class Settings
 {
+    private const int DEFAULT_SPAN_ATTRIBUTE_LIMIT = 128;
+
     /** @var array<string, true> */
     private static array $warned = [];
 
@@ -70,6 +72,34 @@ final class Settings
             is_string($text) && ctype_digit($text) && (int) $text > 0 => (int) $text,
             default => self::invalid($key, $value, $default),
         };
+    }
+
+    /**
+     * OpenTelemetry's span attribute limit, which the Python SDK trims metadata to:
+     * `OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT`, else `OTEL_ATTRIBUTE_COUNT_LIMIT`, else 128. "unset" lifts
+     * the limit (null). A value that isn't a non-negative integer warns and keeps 128, where Python
+     * raises when the tracer provider starts.
+     */
+    public static function spanAttributeLimit(): int|null
+    {
+        $values = Config::get('langfuse.otel_span_attribute_count_limit');
+
+        foreach (is_array($values) ? $values : [$values] as $value) {
+            $text = is_string($value) ? strtolower(trim($value)) : $value;
+
+            if ($text === null || $text === false || $text === '') {
+                continue;
+            }
+
+            return match (true) {
+                $text === 'unset' => null,
+                is_int($text) && $text >= 0 => $text,
+                is_string($text) && ctype_digit($text) => (int) $text,
+                default => self::invalid('langfuse.otel_span_attribute_count_limit', $value, self::DEFAULT_SPAN_ATTRIBUTE_LIMIT),
+            };
+        }
+
+        return self::DEFAULT_SPAN_ATTRIBUTE_LIMIT;
     }
 
     /**

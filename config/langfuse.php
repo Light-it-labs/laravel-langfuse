@@ -60,6 +60,12 @@ return [
     ],
     // The largest export request, measured before compression; a positive integer, else 64 MiB.
     'otel_max_batch_size_bytes' => env('LANGFUSE_OTEL_MAX_BATCH_SIZE_BYTES'),
+    // OpenTelemetry's span attribute limit, which metadata is trimmed to as in the Python SDK; the
+    // first one set wins, else 128, and "unset" lifts it.
+    'otel_span_attribute_count_limit' => [
+        env('OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT'),
+        env('OTEL_ATTRIBUTE_COUNT_LIMIT'),
+    ],
     // Prompt management puts Langfuse in the request path, unlike tracing, so it is gated
     // separately: off, every fetch fails as if Langfuse were down and fallbacks are served.
     'prompts' => [

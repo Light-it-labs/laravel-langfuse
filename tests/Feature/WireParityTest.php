@@ -210,6 +210,26 @@ describe('smaller wire details', function (): void {
             && str_contains($message, 'k120, k121, k122, k123, k124'));
     });
 
+    it('reads the limit from OpenTelemetry\'s variables, span-specific first, and lifts it for "unset"', function (array $limits, int|null $expected): void {
+        Config::set('langfuse.otel_span_attribute_count_limit', $limits);
+        $metadata = [];
+
+        for ($i = 0; $i < 200; $i++) {
+            $metadata["k{$i}"] = $i;
+        }
+
+        $observation = $this->tracer->startObservation('wide', metadata: $metadata);
+        $observation->end();
+        $kept = array_filter(array_keys(wireAttributes($observation)), static fn (string $key): bool => str_starts_with($key, 'langfuse.observation.metadata.'));
+
+        expect($kept)->toHaveCount($expected ?? 200);
+    })->with([
+        'span limit' => [['40', '90'], 40 - 3 - 5],
+        'global limit' => [[null, '90'], 90 - 3 - 5],
+        'unset' => [['unset', '90'], null],
+        'empty is unset' => [['', '50'], 50 - 3 - 5],
+    ]);
+
     it('sends every span as an internal span', function (): void {
         $observation = $this->tracer->startObservation('kind');
         $observation->end();
