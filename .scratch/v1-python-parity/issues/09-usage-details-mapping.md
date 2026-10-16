@@ -31,3 +31,18 @@ Every generation emits `langfuse.observation.usage_details` as JSON with one ali
 - **Per step.** Usage comes from each step's `StepCompleted->response->usage`, so each generation is priced once. The agent observation carries no usage, so nothing is double-counted when Langfuse aggregates.
 - **Unknown model.** Usage is still stored and cost stays empty until someone adds the model definition by hand. This is acceptable, since model sync is out of scope.
 - **Tests.** `tests/Feature/LangfuseTracerTest.php` pins the old shape (four keys plus `total`) and changes along with this.
+
+**Revised for laravel/ai 1.x (2026-10-16).**
+- The SDK targets `laravel/ai ^1.2`. Its `TextUsage` reports every provider the same way: `inputTokens` and `outputTokens` are totals, and `cacheReadInputTokens`, `cacheWriteInputTokens` and `reasoningTokens` are documented subsets of them (null when unreported). Gemini's gateway adds thoughts into the output total; Anthropic's adds cache reads and writes into the input total.
+- The mapping is therefore uniform, and the Gemini special case is gone:
+
+  | Key | Value |
+  |---|---|
+  | `input` | `inputTokens − cacheRead − cacheWrite` |
+  | `input_cache_read` | `cacheReadInputTokens` |
+  | `input_cache_creation` | `cacheWriteInputTokens` |
+  | `output` | `outputTokens − reasoning` |
+  | `output_reasoning` | `reasoningTokens` |
+
+- Zeros are still omitted, and no `total` or `cost_details` is sent. Anthropic's thinking tokens are now reported as `reasoningTokens`.
+- A probe on 1.2.3 confirmed the agent event lifecycle from [ticket 02](02-laravel-ai-invocation-lifecycle.md) is unchanged: same events, same order, shared invocation ids, lazy streams. One change: 1.x mints conversation ids itself (UUIDv7).

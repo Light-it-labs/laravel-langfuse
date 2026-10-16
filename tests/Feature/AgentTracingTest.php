@@ -14,7 +14,7 @@ use Laravel\Ai\Files\Base64Image;
 use Laravel\Ai\Responses\AgentResponse;
 use Laravel\Ai\Responses\Data\Meta;
 use Laravel\Ai\Responses\Data\ToolCall;
-use Laravel\Ai\Responses\Data\Usage;
+use Laravel\Ai\Responses\Data\TextUsage;
 use Laravel\Ai\Responses\TextResponse;
 use Lightit\Langfuse\Export\Exporter;
 use Lightit\Langfuse\Otel\LangfuseAttributes as A;
@@ -81,7 +81,7 @@ function lookupThenAnswer(): array
 {
     return [
         new ToolCall('call-1', 'LookupOrder', ['order' => 'A-1001']),
-        new TextResponse('Order A-1001 is in transit.', new Usage(812, 64, 0, 200), new Meta('openai', 'gpt-5-2025-08-07')),
+        new TextResponse('Order A-1001 is in transit.', new TextUsage(1012, 64, cacheReadInputTokens: 200), new Meta('openai', 'gpt-5-2025-08-07')),
     ];
 }
 
@@ -98,7 +98,7 @@ beforeEach(function (): void {
 
 describe('prompt()', function (): void {
     it('traces a run as an agent with one generation, in a trace of its own', function (): void {
-        SummarizerAgent::fake([new TextResponse('One line.', new Usage(96, 22), new Meta('openai', 'gpt-5-mini'))]);
+        SummarizerAgent::fake([new TextResponse('One line.', new TextUsage(96, 22), new Meta('openai', 'gpt-5-mini'))]);
 
         $response = (new SummarizerAgent())->prompt('Left depot 08:10. Gate code required.');
 
@@ -381,9 +381,10 @@ describe('approvals and sessions', function (): void {
         $spans = flushed();
         [$agent] = ofType($spans, 'agent');
 
-        expect($response->conversationId)->toBe('conversation-1')
+        // laravel/ai 1.x mints the conversation id itself rather than asking the store for one.
+        expect($response->conversationId)->toBeString()->not->toBe('')
             ->and(metadataOf($agent)['awaiting_approval'])->toBe(['RefundOrder'])
-            ->and($spans)->each(fn ($span) => $span->attributes->{A::SESSION_ID}->toBe('conversation-1'))
+            ->and($spans)->each(fn ($span) => $span->attributes->{A::SESSION_ID}->toBe($response->conversationId))
             ->and(app(Tracer::class)->openObservations())->toBe([]);
     });
 

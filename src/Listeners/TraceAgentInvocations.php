@@ -155,7 +155,7 @@ final class TraceAgentInvocations
             unset($run->generations[$event->stepNumber]);
 
             $response = $event->response;
-            $usage = UsageDetails::from($response->usage, $event->provider);
+            $usage = UsageDetails::from($response->usage);
 
             $generation->update(
                 output: $this->tracer->capturesContent() ? AgentPayload::stepOutput($response) : null,

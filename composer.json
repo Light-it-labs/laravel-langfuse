@@ -6,7 +6,7 @@
     "require": {
         "php": "^8.4",
         "illuminate/support": "^13.0",
-        "laravel/ai": "^0.11.0",
+        "laravel/ai": "^1.2",
         "saloonphp/saloon": "^4.0"
     },
     "require-dev": {

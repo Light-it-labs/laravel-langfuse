@@ -8,7 +8,7 @@ use Illuminate\Container\Container;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Facade;
 use Laravel\Ai\Responses\Data\Meta;
-use Laravel\Ai\Responses\Data\Usage;
+use Laravel\Ai\Responses\Data\TextUsage;
 use Laravel\Ai\Responses\TextResponse;
 use Lightit\Langfuse\Export\Exporter;
 use Lightit\Langfuse\Export\WorkLifecycle;
@@ -49,7 +49,7 @@ it('traces an agent with the request\'s own tracer when served from a cloned app
     $sandbox = serveFromSandbox();
     $exporter = new InMemoryExporter();
     $sandbox->instance(Exporter::class, $exporter);
-    SummarizerAgent::fake([new TextResponse('One line.', new Usage(96, 22), new Meta('openai', 'gpt-5-mini'))]);
+    SummarizerAgent::fake([new TextResponse('One line.', new TextUsage(96, 22), new Meta('openai', 'gpt-5-mini'))]);
 
     Langfuse::observe('request', fn () => (new SummarizerAgent())->prompt('notes'));
     Langfuse::flush();
@@ -69,7 +69,7 @@ it('keeps the wrapper on the request\'s tracer when a mask was registered at boo
     $sandbox = serveFromSandbox();
     $exporter = new InMemoryExporter();
     $sandbox->instance(Exporter::class, $exporter);
-    SummarizerAgent::fake([new TextResponse('One line.', new Usage(96, 22), new Meta('openai', 'gpt-5-mini'))]);
+    SummarizerAgent::fake([new TextResponse('One line.', new TextUsage(96, 22), new Meta('openai', 'gpt-5-mini'))]);
 
     Langfuse::propagateAttributes(
         fn () => Langfuse::observe('request', fn () => (new SummarizerAgent())->prompt('notes')),

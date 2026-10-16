@@ -44,3 +44,8 @@ Read from `gh pr diff 3004` (branch `feature/no-task/langfuse-otel-tracing`, bas
 7. **Flag for the human:** the PR's `config/services.php` defaults `LANGFUSE_CAPTURE_CONTENT` to **true**, and the prompt is an interview transcript. With the package that default becomes false unless lightranet sets the env. Whether interview transcripts may go to Langfuse is a compliance call, not ours.
 
 Prerequisites: the package passes the [pilot acceptance plan](15-pilot-acceptance-plan.md), and a tagged release is installable (distribution).
+
+**Addendum (2026-10-16): laravel/ai 1.x.**
+- The SDK requires `laravel/ai ^1.2`, and lightranet's develop is on 0.11.0, so the migration includes that upgrade.
+- lightranet's own code reads the 0.x `Usage` fields: `RecordLlmUsageAction` uses `promptTokens`, `completionTokens`, `cacheReadInputTokens` and `reasoningTokens`. These become `TextUsage`'s `inputTokens` and `outputTokens` (totals) plus the subsets, so `llm_usage_logs` needs its mapping adjusted.
+- `ConversationStore` implementations, if lightranet has any, changed signature too.
