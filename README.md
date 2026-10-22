@@ -8,7 +8,7 @@ Copy this into Claude Code from your app's repository:
 Add Langfuse tracing to this Laravel app with lightit/laravel-langfuse. The repository is private, so read its README with `gh repo view Light-it-labs/laravel-langfuse` and follow it.
 
 1. Check that the app runs PHP 8.4+, Laravel 13 and laravel/ai ^1.2. If laravel/ai is older, stop and tell me what upgrading would involve before changing anything.
-2. Add the private VCS repository https://github.com/Light-it-labs/laravel-langfuse to composer.json and run `composer require lightit/laravel-langfuse`. If Composer can't read the repository, tell me to run `gh auth login` and stop.
+2. Add the private VCS repository https://github.com/Light-it-labs/laravel-langfuse to composer.json and run `composer require lightit/laravel-langfuse`. If Composer can't read the repository, tell me to run `gh auth login` and stop. If CI or a Docker build runs `composer install`, give it the GitHub App token as the README shows.
 3. Add LANGFUSE_BASE_URL="https://langfuse.lightitlabs.com", LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY and LANGFUSE_TRACING_ENVIRONMENT to .env.example with empty keys. Never write or ask for real keys: add the same variables to .env empty, and I'll paste the keys there myself.
 4. Leave LANGFUSE_CAPTURE_CONTENT off. Prompts can contain patient data, and only projects cleared for it turn it on.
 5. Find where the app knows the signed-in user and, if there is one, the conversation or session id. Wrap the request in Langfuse::propagateAttributes with userId and sessionId, in a middleware, as the README shows. Use ids, never names or emails.
@@ -33,7 +33,26 @@ Add Langfuse tracing to this Laravel app with lightit/laravel-langfuse. The repo
    composer require lightit/laravel-langfuse
    ```
 
-   Composer needs read access to the repository. Locally your GitHub login is enough (`gh auth login`, or `composer config --global github-oauth.github.com <token>`). In CI, give the job a token that can read it, for example `COMPOSER_AUTH='{"github-oauth":{"github.com":"<token>"}}'`.
+   Composer needs read access to the repository. Locally your GitHub login is enough (`gh auth login`, or `composer config --global github-oauth.github.com <token>`).
+
+   In GitHub Actions, the `lightit-langfuse-sdk-reader` GitHub App reads it. Its ID and private key are the organization secrets `LANGFUSE_SDK_APP_ID` and `LANGFUSE_SDK_APP_PRIVATE_KEY`, available to every Light-it-labs repository, so there is nothing to request. Mint a one-hour token before `composer install`:
+
+   ```yaml
+   - uses: actions/create-github-app-token@v3
+     id: app-token
+     with:
+       app-id: ${{ secrets.LANGFUSE_SDK_APP_ID }}
+       private-key: ${{ secrets.LANGFUSE_SDK_APP_PRIVATE_KEY }}
+       owner: Light-it-labs
+       repositories: laravel-langfuse
+
+   - name: Install Composer dependencies
+     env:
+       COMPOSER_AUTH: '{"github-oauth":{"github.com":"${{ steps.app-token.outputs.token }}"}}'
+     run: composer install
+   ```
+
+   When `composer install` runs inside a Docker build, pass the same `COMPOSER_AUTH` as a build secret so the token stays out of the image layers: `secrets: composer_auth=...` on `docker/build-push-action`, and `RUN --mount=type=secret,id=composer_auth,env=COMPOSER_AUTH composer install` in the Dockerfile.
 5. Put the keys in your app's `.env`:
 
    ```dotenv
