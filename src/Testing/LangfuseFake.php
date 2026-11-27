@@ -9,6 +9,7 @@ use Illuminate\Container\Container;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Config;
 use Lightit\Langfuse\Export\Exporter;
+use Lightit\Langfuse\Export\ScoreExporter;
 use Lightit\Langfuse\Tracing\ObservationLevel;
 use Lightit\Langfuse\Tracing\ObservationType;
 use Lightit\Langfuse\Tracing\Tracer;
@@ -21,12 +22,15 @@ use PHPUnit\Framework\Assert as PHPUnit;
  *
  * Every assertion flushes first, so a test never calls `flush()` itself.
  */
-final class LangfuseFake implements Exporter
+final class LangfuseFake implements Exporter, ScoreExporter
 {
     public const NOT_ENDED_MESSAGE = 'Not ended before the request finished';
 
     /** @var list<RecordedObservation> */
     private array $recorded = [];
+
+    /** @var list<RecordedScore> */
+    private array $scores = [];
 
     private function __construct(
         private readonly Container $app,
@@ -54,6 +58,7 @@ final class LangfuseFake implements Exporter
         }
 
         $app->instance(Exporter::class, $fake);
+        $app->instance(ScoreExporter::class, $fake);
         // The scoped tracer was built with the previous exporter, and may hold its observations.
         $app->forgetInstance(Tracer::class);
 
@@ -64,6 +69,13 @@ final class LangfuseFake implements Exporter
     {
         foreach ($spans as $span) {
             $this->recorded[] = RecordedObservation::fromSpan($span);
+        }
+    }
+
+    public function exportScores(array $scores): void
+    {
+        foreach ($scores as $score) {
+            $this->scores[] = RecordedScore::fromBody($score);
         }
     }
 
@@ -199,6 +211,66 @@ final class LangfuseFake implements Exporter
     }
 
     /**
+     * Scores as they were sent, in the order they were created; only those that survived sampling.
+     *
+     * @param (Closure(RecordedScore): bool)|null $filter
+     *
+     * @return Collection<int, RecordedScore>
+     */
+    public function scores(Closure|null $filter = null): Collection
+    {
+        $this->tracer()->flush();
+
+        $scores = new Collection($this->scores);
+
+        return $filter === null ? $scores : $scores->filter($filter)->values();
+    }
+
+    /**
+     * @param (Closure(RecordedScore): bool)|null $filter
+     */
+    public function assertScored(string $name, Closure|null $filter = null, int|null $times = null): self
+    {
+        $matching = $this->scores(static fn (RecordedScore $score): bool => $score->name === $name)
+            ->filter($filter ?? static fn (): bool => true);
+
+        if ($times === null) {
+            PHPUnit::assertTrue(
+                $matching->isNotEmpty(),
+                $this->scoreFailure($filter === null
+                    ? "No score named [{$name}] was recorded."
+                    : "No score named [{$name}] matched the filter."),
+            );
+        } else {
+            PHPUnit::assertSame(
+                $times,
+                $matching->count(),
+                $this->scoreFailure("Expected {$times} score(s) named [{$name}], but {$matching->count()} were recorded."),
+            );
+        }
+
+        return $this;
+    }
+
+    public function assertNotScored(string $name): self
+    {
+        $count = $this->scores(static fn (RecordedScore $score): bool => $score->name === $name)->count();
+
+        PHPUnit::assertSame(0, $count, $this->scoreFailure("A score named [{$name}] was recorded."));
+
+        return $this;
+    }
+
+    public function assertNothingScored(): self
+    {
+        $count = $this->scores()->count();
+
+        PHPUnit::assertSame(0, $count, $this->scoreFailure("Expected nothing scored, but {$count} score(s) were recorded."));
+
+        return $this;
+    }
+
+    /**
      * The recorded traces as an indented tree, for failure messages and for debugging a test.
      */
     public function dump(): string
@@ -274,6 +346,22 @@ final class LangfuseFake implements Exporter
     private function failure(string $message): string
     {
         return $message . "\n\nRecorded:\n" . $this->dump();
+    }
+
+    private function scoreFailure(string $message): string
+    {
+        $lines = array_map(
+            static fn (RecordedScore $score): string => sprintf(
+                '  %s = %s (%s %s)',
+                $score->name,
+                is_string($score->value) ? $score->value : (string) $score->value,
+                $score->subject()['kind'],
+                $score->subject()['id'] ?? '',
+            ),
+            $this->scores,
+        );
+
+        return $message . "\n\nScores:\n" . ($lines === [] ? '  none' : implode("\n", $lines));
     }
 
     private function tracer(): Tracer

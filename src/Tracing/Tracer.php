@@ -9,11 +9,15 @@ use DateTimeInterface;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Log;
 use Lightit\Langfuse\Export\Exporter;
+use Lightit\Langfuse\Export\ScoreExporter;
 use Lightit\Langfuse\Otel\OtelIds;
 use Lightit\Langfuse\Otel\OtelSpan;
 use Lightit\Langfuse\Otel\OtelTimestamp;
 use Lightit\Langfuse\Prompts\LinkablePrompt;
+use Lightit\Langfuse\Scores\ScoreDataType;
+use Lightit\Langfuse\Support\EventSerializer;
 use Lightit\Langfuse\Support\Settings;
+use stdClass;
 use Throwable;
 
 /**
@@ -25,7 +29,8 @@ use Throwable;
  *   span;
  * - the propagated trace attributes in force, stamped on every observation started under them;
  * - every open observation, so the end of a request can deal with work that never finished;
- * - a buffer of ended observations, rendered as spans, waiting for `flush()`.
+ * - a buffer of ended observations, rendered as spans, waiting for `flush()`;
+ * - a buffer of scores, which the Python SDK hands to its score consumer thread.
  *
  * It is scoped, so each HTTP request, queue job and Octane request starts clean. Every entry point
  * is self-guarding: tracing must never fail or alter the work it describes.
@@ -37,6 +42,11 @@ final class Tracer
      */
     public const int MAX_QUEUE_SIZE = 2048;
 
+    /**
+     * The Python SDK's score queue size.
+     */
+    public const int MAX_SCORE_QUEUE_SIZE = 100_000;
+
     /** @var list<Observation> */
     private array $stack = [];
 
@@ -45,6 +55,9 @@ final class Tracer
 
     /** @var list<OtelSpan> */
     private array $buffer = [];
+
+    /** @var list<array<string, mixed>> */
+    private array $scores = [];
 
     private PropagatedAttributes $propagation;
 
@@ -69,6 +82,7 @@ final class Tracer
     public function __construct(
         private readonly Exporter $exporter,
         private readonly Masker $masker,
+        private readonly ScoreExporter $scoreExporter,
     ) {
         $this->propagation = PropagatedAttributes::none();
         $this->lastExportAt = self::clock();
@@ -448,10 +462,86 @@ final class Tracer
     }
 
     /**
-     * Sends every ended observation buffered so far, synchronously. Open observations aren't sent,
-     * as in the Python SDK; they go out once they end.
+     * Sends every ended observation and every score buffered so far, synchronously. Open
+     * observations aren't sent, as in the Python SDK; they go out once they end.
      */
     public function flush(): void
+    {
+        $this->flushSpans();
+        $this->flushScores();
+    }
+
+    public function bufferedScoreCount(): int
+    {
+        return count($this->scores);
+    }
+
+    /**
+     * The Python SDK's `create_score`: a no-op while tracing is off or a key is missing, and
+     * dropped when its trace is sampled out. Scores without a trace (session and dataset run
+     * scores) and scores for a trace id that isn't 32 hex characters are always kept. Like
+     * Python, the comment and metadata are sent as given: neither the mask nor content capture
+     * applies to them. Buffered until the end of the unit of work, so scoring never waits on
+     * Langfuse; it never throws.
+     *
+     * @param ScoreDataType|string|null $dataType sent as given; Langfuse validates it
+     */
+    public function score(
+        string $name,
+        int|float|bool|string $value,
+        string|null $sessionId = null,
+        string|null $datasetRunId = null,
+        string|null $traceId = null,
+        string|null $observationId = null,
+        string|null $scoreId = null,
+        ScoreDataType|string|null $dataType = null,
+        string|null $comment = null,
+        string|null $configId = null,
+        mixed $metadata = null,
+        DateTimeInterface|null $timestamp = null,
+        string|null $environment = null,
+    ): void {
+        if (! $this->isEnabled()) {
+            return;
+        }
+
+        try {
+            $score = array_filter([
+                'id' => $scoreId !== null && $scoreId !== '' ? $scoreId : OtelIds::spanId(),
+                'traceId' => $traceId,
+                'sessionId' => $sessionId,
+                'observationId' => $observationId,
+                'datasetRunId' => $datasetRunId,
+                'name' => $name,
+                // Python's request model turned booleans and integers into floats (True -> 1.0).
+                'value' => is_string($value) ? $value : (float) $value,
+                'comment' => $comment,
+                'environment' => $environment !== null && $environment !== '' ? $environment : Settings::environment(),
+                'dataType' => $dataType instanceof ScoreDataType ? $dataType->value : $dataType,
+                'configId' => $configId,
+                'timestamp' => EventSerializer::dateTime($timestamp ?? Date::now()->utc()),
+                'metadata' => self::scoreMetadata($metadata),
+            ], static fn (mixed $field): bool => $field !== null);
+
+            // A trace id Python can't sample by (not 32 hex characters) keeps its score.
+            $sampled = $traceId === null
+                || preg_match('/^[0-9a-f]{32}$/', $traceId) !== 1
+                || Sampler::keeps($traceId, $this->sampleRate());
+
+            if ($sampled) {
+                $this->enqueueScore($score);
+            }
+        } catch (Throwable $exception) {
+            Log::error(sprintf(
+                'Error creating score: Failed to process score event for trace_id=%s, name=%s. Error: %s',
+                $traceId ?? 'None',
+                $name,
+                $exception->getMessage(),
+            ));
+        }
+    }
+
+    private function flushSpans(): void
     {
         if ($this->buffer === []) {
             return;
@@ -466,6 +556,61 @@ final class Tracer
         } catch (Throwable $exception) {
             $this->report($exception);
         }
+    }
+
+    private function flushScores(): void
+    {
+        if ($this->scores === []) {
+            return;
+        }
+
+        $scores = $this->scores;
+        $this->scores = [];
+
+        try {
+            $this->scoreExporter->exportScores($scores);
+        } catch (Throwable $exception) {
+            $this->report($exception);
+        }
+    }
+
+    /**
+     * Scores wait for the end of the unit of work, or the next flush, rather than the flush interval:
+     * a score is often written from inside the request it describes. Only a full buffer drains
+     * inline.
+     *
+     * @param array<string, mixed> $score
+     */
+    private function enqueueScore(array $score): void
+    {
+        if (count($this->scores) >= self::MAX_SCORE_QUEUE_SIZE) {
+            Log::warning('System overload: Score queue has reached capacity (100,000 items). Score will be dropped. Consider increasing flush frequency or decreasing event volume.');
+
+            return;
+        }
+
+        $this->scores[] = $score;
+
+        if (count($this->scores) >= Settings::number('langfuse.flush_at', 512, 1)) {
+            $this->flushScores();
+        }
+    }
+
+    /**
+     * Any value, serialized now as the Python SDK's serializer would, so a model or a closure in it
+     * can't fail the export or a queued job later. An empty PHP array is sent as an empty map.
+     */
+    private static function scoreMetadata(mixed $metadata): mixed
+    {
+        if ($metadata === null) {
+            return null;
+        }
+
+        if ($metadata === []) {
+            return new stdClass();
+        }
+
+        return json_decode(EventSerializer::encode($metadata), flags: JSON_THROW_ON_ERROR);
     }
 
     /**
@@ -508,7 +653,7 @@ final class Tracer
 
         if (count($this->buffer) >= Settings::number('langfuse.flush_at', 512, 1)
             || self::clock() - $this->lastExportAt > Settings::number('langfuse.flush_interval', 5, 0)) {
-            $this->flush();
+            $this->flushSpans();
         }
     }
 

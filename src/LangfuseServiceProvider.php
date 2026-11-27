@@ -18,6 +18,7 @@ use Lightit\Langfuse\Export\ExportPause;
 use Lightit\Langfuse\Export\Exporter;
 use Lightit\Langfuse\Export\HttpExporter;
 use Lightit\Langfuse\Export\QueueExporter;
+use Lightit\Langfuse\Export\ScoreExporter;
 use Lightit\Langfuse\Export\WorkLifecycle;
 use Lightit\Langfuse\Listeners\TraceAgentInvocations;
 use Lightit\Langfuse\Prompts\FailedPromptFetches;
@@ -117,11 +118,15 @@ final class LangfuseServiceProvider extends ServiceProvider
 
     /**
      * `LANGFUSE_EXPORT=deferred` (the default) sends over HTTP from this process at the end of each
-     * unit of work; `queue` hands batches to `ExportTracesJob`.
+     * unit of work; `queue` hands batches to `ExportTracesJob` and scores to `ExportScoresJob`.
      */
     private function registerExport(): void
     {
         $this->app->bind(Exporter::class, static fn (Application $app): Exporter => Config::get('langfuse.export') === 'queue'
+            ? $app->make(QueueExporter::class)
+            : $app->make(HttpExporter::class));
+
+        $this->app->bind(ScoreExporter::class, static fn (Application $app): ScoreExporter => Config::get('langfuse.export') === 'queue'
             ? $app->make(QueueExporter::class)
             : $app->make(HttpExporter::class));
     }

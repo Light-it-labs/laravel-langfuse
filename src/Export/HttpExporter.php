@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Sleep;
 use Lightit\Langfuse\LangfuseConnector;
+use Lightit\Langfuse\Requests\CreateScoresRequest;
 use Lightit\Langfuse\Requests\ExportTracesRequest;
 use Lightit\Langfuse\Support\Settings;
 use Saloon\Exceptions\Request\FatalRequestException;
@@ -18,10 +19,14 @@ use Throwable;
  * Sends ended observations to Langfuse's OTLP endpoint in the calling process, one request per
  * batch that fits the request cap. Each batch is retried as OpenTelemetry's OTLP HTTP exporter
  * retries it for the Python SDK; after a batch finally fails, the export pause takes over.
+ *
+ * Scores go to `POST /api/public/scores`, retried as the Python SDK's score consumer retries them.
  */
-final readonly class HttpExporter implements Exporter
+final readonly class HttpExporter implements Exporter, ScoreExporter
 {
     private const int MAX_RETRIES = 6;
+
+    private const int SCORE_TRIES = 3;
 
     private const float JITTER = 0.2;
 
@@ -136,6 +141,109 @@ final readonly class HttpExporter implements Exporter
             Log::warning(sprintf('Transient error %s encountered while exporting span batch, retrying in %.2fs.', $reason, $backoff));
             Sleep::usleep((int) round($backoff * 1_000_000));
         }
+    }
+
+    public function exportScores(array $scores): void
+    {
+        foreach (ScoreBatches::batches($scores) as $batch) {
+            $this->sendScores($batch);
+        }
+    }
+
+    /**
+     * Sends one batch of scores as the Python SDK's `ScoreConsumer._upload_batch` does: up to three
+     * tries, retrying connection errors, 429 and 5xx after an exponential wait with full jitter
+     * (up to 1 s, then 2 s). Unlike spans, a batch is tried even while exports are paused, since a
+     * score is often the only record of a user's feedback. Every try shares `langfuse.timeout`, so
+     * a slow Langfuse can't hold the process longer than spans would.
+     *
+     * Returns false only when Langfuse could not be reached or kept failing, so a queued job can
+     * try again later; a 207 or another 4xx is logged and counts as done, as in Python.
+     *
+     * @param list<array<string, mixed>> $batch
+     */
+    public function sendScores(array $batch): bool
+    {
+        if ($batch === []) {
+            return true;
+        }
+
+        try {
+            return $this->sendScoresWithRetries($batch);
+        } catch (Throwable $exception) {
+            Log::error(sprintf('API error: Failed to send %d scores to Langfuse. Scores will be dropped. Error: %s', count($batch), $exception->getMessage()));
+
+            return true;
+        }
+    }
+
+    /**
+     * @param list<array<string, mixed>> $batch
+     */
+    private function sendScoresWithRetries(array $batch): bool
+    {
+        $deadline = self::now() + Settings::number('langfuse.timeout', 5.0, 0.1, 300.0);
+        Settings::debug('Langfuse scores queued for export.', ['count' => count($batch)]);
+
+        for ($try = 1; ; $try++) {
+            try {
+                $response = $this->connector->send(new CreateScoresRequest($batch, max($deadline - self::now(), 0.001)));
+                $status = $response->status();
+                Settings::debug('Langfuse score export sent.', ['status' => $status]);
+
+                if ($status >= 200 && $status < 300) {
+                    self::reportPartialSuccess($response, count($batch));
+
+                    return true;
+                }
+
+                $error = "code: {$status}, reason: {$response->getPsrResponse()->getReasonPhrase()}";
+                $retryable = $status >= 500 || $status === 429;
+            } catch (FatalRequestException $exception) {
+                $error = $exception->getMessage();
+                $retryable = true;
+            }
+
+            if (! $retryable) {
+                Log::error(sprintf('API error: Langfuse rejected %d scores (%s). Rejected scores are not retried.', count($batch), $error));
+
+                return true;
+            }
+
+            $wait = self::random() * 2 ** ($try - 1);
+
+            if ($try >= self::SCORE_TRIES || $wait > $deadline - self::now()) {
+                Log::error(sprintf('API error: Failed to send %d scores to Langfuse. Error: %s', count($batch), $error));
+                $this->pause->pause();
+
+                return false;
+            }
+
+            Sleep::usleep((int) round($wait * 1_000_000));
+        }
+    }
+
+    /**
+     * A 207 names how many scores Langfuse took. Its messages are validation errors that quote
+     * field paths and types, never values.
+     */
+    private static function reportPartialSuccess(Response $response, int $sent): void
+    {
+        if ($response->status() !== 207) {
+            return;
+        }
+
+        $body = $response->json();
+        $errors = is_array($body['errors'] ?? null) ? $body['errors'] : [];
+        $messages = array_map(static fn (mixed $error): string => is_array($error) && is_string($error['message'] ?? null) ? $error['message'] : '', $errors);
+
+        Log::error(sprintf(
+            'API error: Langfuse accepted %s and rejected %s of %d scores. Rejected scores are not retried. Errors: %s',
+            is_scalar($body['accepted'] ?? null) ? (string) $body['accepted'] : '?',
+            is_scalar($body['rejected'] ?? null) ? (string) $body['rejected'] : '?',
+            $sent,
+            implode('; ', $messages),
+        ));
     }
 
     /**

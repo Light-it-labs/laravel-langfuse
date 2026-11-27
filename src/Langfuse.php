@@ -14,6 +14,7 @@ use Lightit\Langfuse\Otel\OtelTimestamp;
 use Lightit\Langfuse\Prompts\ChatPrompt;
 use Lightit\Langfuse\Prompts\LinkablePrompt;
 use Lightit\Langfuse\Prompts\TextPrompt;
+use Lightit\Langfuse\Scores\ScoreDataType;
 use Lightit\Langfuse\Support\LangfuseProject;
 use Lightit\Langfuse\Tracing\Masker;
 use Lightit\Langfuse\Tracing\Observation;
@@ -233,6 +234,99 @@ final readonly class Langfuse
             version: $version,
             traceId: $traceId,
             parentObservationId: $parentObservationId,
+        );
+    }
+
+    /**
+     * Python's `create_score`: a score on a trace, an observation (with its trace id), a session or
+     * a dataset run. It is buffered and sent after the response or job, retried if Langfuse is
+     * briefly unavailable, and never throws. Sending the same `scoreId` again updates that score.
+     * Without an explicit `environment` it takes `langfuse.environment`. The comment and metadata
+     * are sent as given: neither the mask nor content capture applies to them, as in Python.
+     *
+     * @param ScoreDataType|string|null $dataType NUMERIC and BOOLEAN take a number, the others a string
+     * @param mixed $metadata any JSON-serializable value
+     */
+    public function createScore(
+        string $name,
+        int|float|bool|string $value,
+        string|null $sessionId = null,
+        string|null $datasetRunId = null,
+        string|null $traceId = null,
+        string|null $observationId = null,
+        string|null $scoreId = null,
+        ScoreDataType|string|null $dataType = null,
+        string|null $comment = null,
+        string|null $configId = null,
+        mixed $metadata = null,
+        DateTimeInterface|null $timestamp = null,
+        string|null $environment = null,
+    ): void {
+        $this->tracer()->score(
+            name: $name,
+            value: $value,
+            sessionId: $sessionId,
+            datasetRunId: $datasetRunId,
+            traceId: $traceId,
+            observationId: $observationId,
+            scoreId: $scoreId,
+            dataType: $dataType,
+            comment: $comment,
+            configId: $configId,
+            metadata: $metadata,
+            timestamp: $timestamp,
+            environment: $environment,
+        );
+    }
+
+    /**
+     * Python's `score_current_span`: scores the current observation; a no-op with nothing current.
+     *
+     * @param mixed $metadata any JSON-serializable value
+     */
+    public function scoreCurrentSpan(
+        string $name,
+        int|float|bool|string $value,
+        string|null $scoreId = null,
+        ScoreDataType|string|null $dataType = null,
+        string|null $comment = null,
+        string|null $configId = null,
+        mixed $metadata = null,
+    ): void {
+        $this->tracer()->current()?->score(
+            name: $name,
+            value: $value,
+            scoreId: $scoreId,
+            dataType: $dataType,
+            comment: $comment,
+            configId: $configId,
+            metadata: $metadata,
+        );
+    }
+
+    /**
+     * Python's `score_current_trace`: scores the current observation's trace; a no-op with nothing
+     * current.
+     *
+     * @param mixed $metadata any JSON-serializable value
+     */
+    public function scoreCurrentTrace(
+        string $name,
+        int|float|bool|string $value,
+        string|null $scoreId = null,
+        ScoreDataType|string|null $dataType = null,
+        string|null $comment = null,
+        string|null $configId = null,
+        mixed $metadata = null,
+    ): void {
+        $this->tracer()->current()?->scoreTrace(
+            name: $name,
+            value: $value,
+            scoreId: $scoreId,
+            dataType: $dataType,
+            comment: $comment,
+            configId: $configId,
+            metadata: $metadata,
         );
     }
 
@@ -468,7 +562,8 @@ final readonly class Langfuse
     }
 
     /**
-     * Sends every ended observation buffered so far. Open ones go out once they end.
+     * Sends every ended observation and every score buffered so far. Open observations go out once
+     * they end.
      */
     public function flush(): void
     {

@@ -162,6 +162,52 @@ final readonly class ReadBack
     }
 
     /**
+     * A score's data type as `/api/public/v3/scores` reads it back: as sent, else NUMERIC for a
+     * number and CATEGORICAL for a string.
+     */
+    public static function scoreDataType(float|string $value, string|null $dataType): string
+    {
+        return $dataType ?? (is_string($value) ? 'CATEGORICAL' : 'NUMERIC');
+    }
+
+    /**
+     * A BOOLEAN score reads back as `true` or `false`, a whole number without its fraction.
+     */
+    public static function scoreValue(float|string $value, string $dataType): mixed
+    {
+        if (is_string($value)) {
+            return $value;
+        }
+
+        return $dataType === 'BOOLEAN' ? $value !== 0.0 : self::integral($value);
+    }
+
+    /**
+     * A CORRECTION score is stored under the name `output`, whatever name it was sent with.
+     */
+    public static function scoreName(string $name, string $dataType): string
+    {
+        return $dataType === 'CORRECTION' ? 'output' : $name;
+    }
+
+    /**
+     * Score metadata is kept whole rather than flattened. A map reads back as itself; any other
+     * value is wrapped under a `metadata` key; none reads back as an empty map.
+     *
+     * @return array<array-key, mixed>
+     */
+    public static function scoreMetadata(mixed $metadata): array
+    {
+        if ($metadata === null) {
+            return [];
+        }
+
+        $value = self::integral(self::assoc($metadata));
+
+        return $metadata instanceof stdClass && is_array($value) ? $value : ['metadata' => $value];
+    }
+
+    /**
      * Langfuse's JavaScript side keeps no distinction between `2.0` and `2`.
      */
     private static function integral(mixed $value): mixed

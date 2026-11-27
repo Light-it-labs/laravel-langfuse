@@ -7,8 +7,11 @@ namespace Lightit\Langfuse\Tracing;
 use Closure;
 use DateTimeInterface;
 use Generator;
+use Lightit\Langfuse\Otel\OtelIds;
 use Lightit\Langfuse\Otel\OtelTimestamp;
 use Lightit\Langfuse\Prompts\LinkablePrompt;
+use Lightit\Langfuse\Scores\ScoreDataType;
+use Lightit\Langfuse\Support\Settings;
 
 /**
  * One Langfuse observation: an OpenTelemetry span with Langfuse semantics. It is recorded only when
@@ -414,6 +417,83 @@ final class Observation
             statusMessage: $statusMessage,
             version: $version,
             parent: $this,
+        );
+    }
+
+    /**
+     * Python's `span.score`: scores this observation, in its trace and its environment (a
+     * propagated one, else `langfuse.environment`). Works before and after the observation ends.
+     *
+     * @param mixed $metadata any value; sent as given, without the mask
+     */
+    public function score(
+        string $name,
+        int|float|bool|string $value,
+        string|null $scoreId = null,
+        ScoreDataType|string|null $dataType = null,
+        string|null $comment = null,
+        string|null $configId = null,
+        DateTimeInterface|null $timestamp = null,
+        mixed $metadata = null,
+    ): void {
+        $this->createScore($name, $value, $this->id, $scoreId, $dataType, $comment, $configId, $timestamp, $metadata);
+    }
+
+    /**
+     * Python's `span.score_trace`: scores the whole trace this observation belongs to, in the
+     * observation's environment.
+     *
+     * @param mixed $metadata any value; sent as given, without the mask
+     */
+    public function scoreTrace(
+        string $name,
+        int|float|bool|string $value,
+        string|null $scoreId = null,
+        ScoreDataType|string|null $dataType = null,
+        string|null $comment = null,
+        string|null $configId = null,
+        DateTimeInterface|null $timestamp = null,
+        mixed $metadata = null,
+    ): void {
+        $this->createScore($name, $value, null, $scoreId, $dataType, $comment, $configId, $timestamp, $metadata);
+    }
+
+    /**
+     * Python resolves a span's environment when it starts: the propagated one, else the client's.
+     */
+    public function environment(): string|null
+    {
+        return $this->propagated->environment ?? Settings::environment();
+    }
+
+    private function createScore(
+        string $name,
+        int|float|bool|string $value,
+        string|null $observationId,
+        string|null $scoreId,
+        ScoreDataType|string|null $dataType,
+        string|null $comment,
+        string|null $configId,
+        DateTimeInterface|null $timestamp,
+        mixed $metadata,
+    ): void {
+        // The stand-in for an observation that failed to start has no trace to score.
+        if (! OtelIds::isTraceId($this->traceId)) {
+            return;
+        }
+
+        $this->tracer->score(
+            name: $name,
+            value: $value,
+            traceId: $this->traceId,
+            observationId: $observationId,
+            scoreId: $scoreId,
+            dataType: $dataType,
+            comment: $comment,
+            configId: $configId,
+            metadata: $metadata,
+            timestamp: $timestamp,
+            environment: $this->environment(),
         );
     }
 
