@@ -1,6 +1,6 @@
 # Local Langfuse
 
-Langfuse OSS pinned to v4.59.0, the version production runs, for validating the package end to end. The E2e suite and `composer parity` also passed against v4.62.0, the latest release on 2026-10-16. To repeat that check, run a copy of `compose.yml` with the image tags changed, `name:` changed and `LANGFUSE_PORT`/`LANGFUSE_MINIO_PORT` moved, and point `LANGFUSE_E2E_HOST` at it.
+Langfuse OSS pinned to v4.88.0, the version production runs since 2026-11-27, for validating the package end to end. To check another version side by side, run a copy of `compose.yml` with the image tags changed, `name:` changed and `LANGFUSE_PORT`/`LANGFUSE_MINIO_PORT` moved, and point `LANGFUSE_E2E_HOST` at it.
 
 ```bash
 docker compose -f docker/langfuse/compose.yml up -d
