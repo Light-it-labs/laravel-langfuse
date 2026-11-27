@@ -46,7 +46,7 @@ return [
     'timeout' => env('LANGFUSE_TIMEOUT', 5),
     // After a failed export, skip exports this long (shared through the cache) so an unhealthy
     // Langfuse costs one timeout per pause rather than one per request or job. 0 disables it.
-    // Scores are still tried while paused.
+    // Scores ignore the pause, and a failed score batch never starts one.
     'export_pause_seconds' => env('LANGFUSE_EXPORT_PAUSE_SECONDS', 30),
     // Sent with every request to Langfuse, replacing a default header of the same name in any case
     // (a proxy's auth header, say).

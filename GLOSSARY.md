@@ -19,8 +19,8 @@ An observation that is a single call to a model, carrying the model, its usage a
 _Avoid_: Completion, LLM call
 
 **Score**:
-An evaluation attached to a trace, an observation, a session or a dataset run: user feedback, an evaluator's verdict or a correction, as a number, a boolean or a label.
-_Avoid_: Rating, grade, feedback (for the record itself)
+An evaluation attached to a trace, an observation, a session or a dataset run: user feedback, an evaluator's verdict or a correction, as a number, a boolean or a label. Scoring an observation judges that one step; scoring the trace judges the whole action.
+_Avoid_: Rating, grade, evaluation (for the record itself); "feedback" is one source of scores, not their name
 
 **Usage details**:
 The token counts of a generation, split by kind (input, cached input, output, reasoning), from which Langfuse derives cost.

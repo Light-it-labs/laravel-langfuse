@@ -182,7 +182,11 @@ Langfuse::createScore(name: 'session-rating', value: 4, sessionId: $conversation
 ```
 
 - `NUMERIC` and `BOOLEAN` take a number (`true` is sent as `1.0`), `CATEGORICAL`, `TEXT` and `CORRECTION` a string. Without `dataType`, Langfuse infers NUMERIC or CATEGORICAL from the value.
-- A score is buffered and sent with the request's or job's observations, after the response, so scoring never waits on Langfuse. It goes to `POST /api/public/scores` in batches of up to 15, as in Python, with up to three tries if Langfuse is briefly unavailable, even while span exports are paused. In queue mode it goes through `ExportScoresJob`, which tries again for a few minutes before giving up. A score Langfuse rejects is logged (counts only) and dropped; nothing is ever thrown. A `CORRECTION` score is stored under the name `output`, whatever name it was sent with. Langfuse checks a `configId` later, on its side, and silently drops a score whose config doesn't exist.
+- A score is buffered and sent with the request's or job's observations, after the response. It goes to `POST /api/public/scores` in batches of up to 15, as in Python, with up to three tries within `LANGFUSE_TIMEOUT` if Langfuse is briefly unavailable. A flush stops at the first batch Langfuse can't take, so an outage costs it one timeout. Only a buffer that reaches `LANGFUSE_FLUSH_AT` scores is sent before the request ends.
+- Scores ignore the span export pause, and a failed score batch doesn't pause span exports.
+- In queue mode each batch goes through `ExportScoresJob`, encrypted with the app key because comments and metadata aren't masked. It retries for about four minutes before giving up and never fails the queue.
+- A score Langfuse rejects is logged (counts only) and dropped; nothing is ever thrown. A `CORRECTION` score is stored under the name `output`, whatever name it was sent with. Langfuse checks a `configId` later, on its side, and silently drops a score whose config doesn't exist.
+- If your app binds its own `Exporter`, scores go through it when it also implements `Lightit\Langfuse\Export\ScoreExporter`; otherwise they take the configured transport.
 - A score is sent only while tracing is on and both keys are set, and is dropped with its trace when `LANGFUSE_SAMPLE_RATE` samples the trace out. Session and dataset run scores are always kept.
 - Its environment is `environment:` if given, else the scored observation's (a propagated one), else `LANGFUSE_TRACING_ENVIRONMENT`.
 - **The comment, the metadata and a string value are sent as given**, as in Python: neither the mask nor `LANGFUSE_CAPTURE_CONTENT` applies to them. Put ids and labels there, never patient data.
@@ -229,11 +233,20 @@ Each of these comes from something PHP or Laravel can't do the Python way, or fr
 - Content capture is off by default because of PHI; Python captures by default.
 - An invalid setting logs a warning and falls back to its default; Python raises at start-up.
 - Spans travel as OTLP/JSON instead of protobuf.
-- Scores are sent when the request or job ends rather than by a background thread within a second. Their three tries share `LANGFUSE_TIMEOUT` instead of each getting it, so a Langfuse that hangs gets one try, and they are tried even while the export is paused. In queue mode a batch Langfuse could not take is retried by the queue for about four minutes, where Python drops it after three tries. Use queue mode where losing a score matters.
+- Scores are sent when the request or job ends rather than by a background thread within a second. Their three tries share `LANGFUSE_TIMEOUT` instead of each getting it, so a Langfuse that hangs gets one try, and a flush stops at the first batch that fails. In queue mode a batch Langfuse could not take is retried by the queue for about four minutes, where Python drops it after three tries. Use queue mode where losing a score matters.
 - A rejected score batch is logged with its counts only; Python also logs the server's messages, which can quote what was sent.
 - A score's timestamp is always a `DateTimeInterface`, so there is no naive time to read as UTC.
 
 To Langfuse, the package presents itself as the Python SDK 5.0.2 (scope `langfuse-sdk`), so Langfuse processes its spans and metadata the same way it processes Python's.
+
+## Upgrading
+
+### To the release with scores
+
+Nothing changes for code that only traces. Two things to check:
+
+- An app that binds its own `Exporter` (to redact or record spans) should also implement `Lightit\Langfuse\Export\ScoreExporter` on it, or scores bypass it and go out over the configured transport.
+- `Tracer`'s constructor takes an optional third argument, a `ScoreExporter`. A tracer built by hand without it sends scores through its exporter when that can take them, else through the container's.
 
 ## Developing
 
