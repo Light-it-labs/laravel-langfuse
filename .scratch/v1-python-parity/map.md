@@ -41,6 +41,7 @@ A v1.0 spec, ready for `/to-spec`, that makes `lightit/laravel-langfuse` the dro
 - Post-pilot hardening (in [ticket 10](issues/10-export-and-runtime-lifecycle.md) E11–E12): the sibling tie-break was later removed (2026-10-16), since Python ties the same way. Octane requests, tasks and ticks each use their own tracer. Held-open finished work ends at its real time, and a wrapper whose stream fails ends at ERROR.
 - laravel/ai 1.x ([ticket 09](issues/09-usage-details-mapping.md) addendum): the SDK targets `laravel/ai ^1.2`, whose `TextUsage` makes usage mapping uniform across providers. The event lifecycle is unchanged from 0.11.2. lightranet upgrades from 0.11.0 as part of its migration.
 - [Testing fake](issues/12-testing-fake.md): `Langfuse::fake()` swaps only the exporter, so listeners, capture, mask and sampling run for real. It records observations in their read-back shape and auto-flushes on assertions. It offers `assertTraced`, `assertNothingTraced`, `assertObservation`, `assertObservationCount` and the PHI guard `assertNoContentSent`, and is checked against the real read-back by the E2e suite.
+- Scores (decided in chat, no ticket; PR #2): `Langfuse::createScore`, `Observation::score`/`scoreTrace` and `Langfuse::scoreCurrentSpan`/`scoreCurrentTrace`, with Python 5.0.2's arguments in camelCase. Scores go to `POST /api/public/scores` as JSON lists in batches of 15 and 1 MB, with the score consumer's retry policy: 3 tries, full-jitter backoff, retrying connection errors, 429 and 5xx. A score is dropped with its trace when that is sampled out, and session and dataset run scores are always kept. The fake records them (`scores`, `assertScored`, `assertNotScored`, `assertNothingScored`), and the parity harness diffs a `scores` scenario against Python. Deliberate divergences: scores go out at the end of the unit of work instead of from a thread, queue mode retries a failed batch for about four minutes, and, as in Python, the Masker doesn't apply to them.
 
 ## Not yet specified
 
@@ -49,6 +50,5 @@ A v1.0 spec, ready for `/to-spec`, that makes `lightit/laravel-langfuse` the dro
 ## Out of scope
 
 - Model definitions sync command: self-hosted Langfuse ships the common model prices and missing ones get added by hand. Emitting usage keys that match those definitions is in scope, under the usage tickets.
-- Scores and feedback (`create_score`): evaluation, not tracing.
 - Multimodal and non-agent surfaces (embeddings, images, audio, transcription).
 - The compliance decision on whether apps may send PHI to Langfuse: it isn't ours to make. The package only provides content capture and masking.
