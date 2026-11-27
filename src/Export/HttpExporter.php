@@ -224,8 +224,8 @@ final readonly class HttpExporter implements Exporter, ScoreExporter
     }
 
     /**
-     * A 207 names how many scores Langfuse took. Its messages are validation errors that quote
-     * field paths and types, never values.
+     * A 207 says how many scores Langfuse took. Python also logs the server's error messages; they
+     * are left out here, as they can quote what was sent.
      */
     private static function reportPartialSuccess(Response $response, int $sent): void
     {
@@ -234,15 +234,12 @@ final readonly class HttpExporter implements Exporter, ScoreExporter
         }
 
         $body = $response->json();
-        $errors = is_array($body['errors'] ?? null) ? $body['errors'] : [];
-        $messages = array_map(static fn (mixed $error): string => is_array($error) && is_string($error['message'] ?? null) ? $error['message'] : '', $errors);
 
         Log::error(sprintf(
-            'API error: Langfuse accepted %s and rejected %s of %d scores. Rejected scores are not retried. Errors: %s',
+            'API error: Langfuse accepted %s and rejected %s of %d scores. Rejected scores are not retried.',
             is_scalar($body['accepted'] ?? null) ? (string) $body['accepted'] : '?',
             is_scalar($body['rejected'] ?? null) ? (string) $body['rejected'] : '?',
             $sent,
-            implode('; ', $messages),
         ));
     }
 

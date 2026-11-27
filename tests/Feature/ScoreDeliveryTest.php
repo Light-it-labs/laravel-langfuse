@@ -137,7 +137,7 @@ describe('the score consumer', function (): void {
             && ! str_contains($message, 'xxx'))->once();
     });
 
-    it('logs a partial success and does not retry it', function (): void {
+    it('logs a partial success by its counts, without the server messages, and does not retry it', function (): void {
         Log::spy();
         $mock = MockClient::global([CreateScoresRequest::class => MockResponse::make([
             'accepted' => 1,
@@ -149,7 +149,7 @@ describe('the score consumer', function (): void {
 
         $mock->assertSentCount(1);
         Log::shouldHaveReceived('error')->withArgs(fn (string $message): bool => str_contains($message, 'accepted 1 and rejected 1 of 2 scores')
-            && str_contains($message, 'b: value must be numeric'))->once();
+            && ! str_contains($message, 'value must be numeric'))->once();
         expect(app(ExportPause::class)->isPaused())->toBeFalse();
     });
 

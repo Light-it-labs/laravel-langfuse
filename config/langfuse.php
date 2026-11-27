@@ -38,7 +38,7 @@ return [
     // recorded; Langfuse::mask() registers a closure instead.
     'mask' => null,
     // "deferred" sends after the response (or at the end of a job or command); "queue" hands each
-    // batch to ExportTracesJob.
+    // batch to ExportTracesJob, and each batch of scores to ExportScoresJob.
     'export' => env('LANGFUSE_EXPORT', 'deferred'),
     'queue' => env('LANGFUSE_QUEUE', 'default'),
     'flush_at' => env('LANGFUSE_FLUSH_AT', 512),
@@ -46,6 +46,7 @@ return [
     'timeout' => env('LANGFUSE_TIMEOUT', 5),
     // After a failed export, skip exports this long (shared through the cache) so an unhealthy
     // Langfuse costs one timeout per pause rather than one per request or job. 0 disables it.
+    // Scores are still tried while paused.
     'export_pause_seconds' => env('LANGFUSE_EXPORT_PAUSE_SECONDS', 30),
     // Sent with every request to Langfuse, replacing a default header of the same name in any case
     // (a proxy's auth header, say).
