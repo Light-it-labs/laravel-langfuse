@@ -22,6 +22,7 @@ use Lightit\Langfuse\Prompts\TextPrompt;
 use Lightit\Langfuse\Requests\CreatePromptRequest;
 use Lightit\Langfuse\Requests\GetPromptRequest;
 use Lightit\Langfuse\Requests\UpdatePromptVersionRequest;
+use Lightit\Langfuse\Support\ExceptionContext;
 use Lightit\Langfuse\Support\LangfuseProject;
 use Lightit\Langfuse\Support\Settings;
 use Saloon\Exceptions\Request\RequestException;
@@ -115,7 +116,7 @@ final class LangfusePrompts
                 throw $exception;
             }
 
-            Log::warning("Returning fallback prompt for '{$query->key()}' due to fetch error: {$exception->getMessage()}");
+            Log::warning("Returning fallback prompt for '{$query->key()}' due to fetch error.", ExceptionContext::of($exception));
 
             $prompt = $fallbackPrompt;
         }
@@ -274,7 +275,7 @@ final class LangfusePrompts
 
                 $this->fetchAndCache($query);
             } catch (Throwable $exception) {
-                Log::warning("Langfuse prompt '{$query->key()}' could not be refreshed; the cached version stays: {$exception->getMessage()}");
+                Log::warning("Langfuse prompt '{$query->key()}' could not be refreshed; the cached version stays.", ExceptionContext::of($exception));
             }
         }, "langfuse.prompt.refresh.{$query->key()}");
     }
@@ -301,7 +302,7 @@ final class LangfusePrompts
                     Log::warning("Prompt '{$query->key()}' not found during refresh, evicting from cache.");
                     $this->cache->forget($query);
                 } else {
-                    Log::error("Error while fetching prompt '{$query->key()}': {$exception->getMessage()}");
+                    Log::error("Error while fetching prompt '{$query->key()}'.", ExceptionContext::of($exception));
                 }
 
                 throw $exception;
@@ -325,7 +326,7 @@ final class LangfusePrompts
         try {
             return $this->prompt($this->send($request));
         } catch (PromptRequestFailed $exception) {
-            Log::error("Error while writing Langfuse prompt '{$name}': {$exception->getMessage()}");
+            Log::error("Error while writing Langfuse prompt '{$name}'.", ExceptionContext::of($exception));
 
             throw $exception;
         }

@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Sleep;
 use Lightit\Langfuse\LangfuseConnector;
 use Lightit\Langfuse\Requests\ExportTracesRequest;
+use Lightit\Langfuse\Support\ExceptionContext;
 use Lightit\Langfuse\Support\Settings;
 use Saloon\Exceptions\Request\FatalRequestException;
 use Saloon\Http\Response;
@@ -45,7 +46,7 @@ final readonly class HttpExporter implements Exporter
         try {
             $payloads = OtlpBatches::payloads($spans, $this->maxRequestBytes);
         } catch (Throwable $exception) {
-            Log::warning('Could not export traces to Langfuse.', ['reason' => $exception->getMessage()]);
+            Log::warning('Could not export traces to Langfuse.', ExceptionContext::of($exception));
 
             return;
         }
@@ -79,7 +80,7 @@ final readonly class HttpExporter implements Exporter
             $this->sendWithRetries($payload);
         } catch (Throwable $exception) {
             // A lost batch is never observable downstream either way, so it must not fail the app.
-            Log::error('Failed to export span batch code: None, reason: ' . $exception->getMessage());
+            Log::error('Failed to export span batch code: None.', ExceptionContext::of($exception));
             $this->pause->pause();
         }
     }
@@ -111,7 +112,7 @@ final readonly class HttpExporter implements Exporter
                 $retryAfter = $retryable ? self::retryAfter($response) : null;
                 $backoff = $retryAfter ?? $backoff;
             } catch (FatalRequestException $exception) {
-                $reason = $exception->getMessage();
+                $reason = $exception::class;
                 $retryable = true;
             }
 

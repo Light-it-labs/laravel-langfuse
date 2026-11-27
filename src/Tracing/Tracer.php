@@ -13,6 +13,7 @@ use Lightit\Langfuse\Otel\OtelIds;
 use Lightit\Langfuse\Otel\OtelSpan;
 use Lightit\Langfuse\Otel\OtelTimestamp;
 use Lightit\Langfuse\Prompts\LinkablePrompt;
+use Lightit\Langfuse\Support\ExceptionContext;
 use Lightit\Langfuse\Support\Settings;
 use Throwable;
 
@@ -614,6 +615,6 @@ final class Tracer
 
     private function report(Throwable $exception): void
     {
-        Log::warning('Langfuse tracing failed.', ['reason' => $exception->getMessage()]);
+        Log::warning('Langfuse tracing failed.', ExceptionContext::of($exception));
     }
 }

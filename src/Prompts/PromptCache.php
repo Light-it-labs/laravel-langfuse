@@ -7,6 +7,7 @@ namespace Lightit\Langfuse\Prompts;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
+use Lightit\Langfuse\Support\ExceptionContext;
 use Lightit\Langfuse\Support\Settings;
 use Throwable;
 
@@ -118,7 +119,7 @@ final class PromptCache
         try {
             Cache::forever($generationKey, bin2hex(random_bytes(8)));
         } catch (Throwable $exception) {
-            Log::warning('Could not clear the Langfuse prompt cache.', ['reason' => $exception->getMessage()]);
+            Log::warning('Could not clear the Langfuse prompt cache.', ExceptionContext::of($exception));
         }
     }
 
@@ -129,6 +130,6 @@ final class PromptCache
 
     private function warn(string $operation, PromptQuery $query, Throwable $exception): void
     {
-        Log::warning("Could not {$operation} the cached Langfuse prompt '{$query->key()}'.", ['reason' => $exception->getMessage()]);
+        Log::warning("Could not {$operation} the cached Langfuse prompt '{$query->key()}'.", ExceptionContext::of($exception));
     }
 }

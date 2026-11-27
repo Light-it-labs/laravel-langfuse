@@ -7,6 +7,7 @@ namespace Lightit\Langfuse\Export;
 use Illuminate\Support\Facades\Log;
 use Lightit\Langfuse\Otel\OtelSpan;
 use Lightit\Langfuse\Otel\OtelTracePayload;
+use Lightit\Langfuse\Support\ExceptionContext;
 use Lightit\Langfuse\Support\Settings;
 use Throwable;
 
@@ -40,7 +41,7 @@ final class OtlpBatches
             try {
                 $bytes = strlen(json_encode($span->toArray(), JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE));
             } catch (Throwable $exception) {
-                Log::warning('Dropped a Langfuse span that could not be encoded.', ['reason' => $exception->getMessage()]);
+                Log::warning('Dropped a Langfuse span that could not be encoded.', ExceptionContext::of($exception));
 
                 continue;
             }

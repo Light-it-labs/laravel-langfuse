@@ -7,6 +7,7 @@ namespace Lightit\Langfuse\Export;
 use Illuminate\Contracts\Bus\Dispatcher;
 use Illuminate\Support\Facades\Log;
 use Lightit\Langfuse\Jobs\ExportTracesJob;
+use Lightit\Langfuse\Support\ExceptionContext;
 use Lightit\Langfuse\Support\Settings;
 use Throwable;
 
@@ -35,7 +36,7 @@ final readonly class QueueExporter implements Exporter
                 );
             }
         } catch (Throwable $exception) {
-            Log::warning('Could not queue traces for Langfuse.', ['reason' => $exception->getMessage()]);
+            Log::warning('Could not queue traces for Langfuse.', ExceptionContext::of($exception));
         }
     }
 }

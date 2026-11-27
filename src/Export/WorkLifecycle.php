@@ -11,6 +11,7 @@ use Illuminate\Queue\Events\JobExceptionOccurred;
 use Illuminate\Queue\Events\JobFailed;
 use Illuminate\Queue\Events\JobProcessed;
 use Illuminate\Support\Facades\Log;
+use Lightit\Langfuse\Support\ExceptionContext;
 use Lightit\Langfuse\Tracing\ObservationLevel;
 use Lightit\Langfuse\Tracing\Tracer;
 use Throwable;
@@ -98,7 +99,7 @@ final class WorkLifecycle
 
             $tracer->flush();
         } catch (Throwable $exception) {
-            Log::warning('Langfuse tracing failed.', ['reason' => $exception->getMessage()]);
+            Log::warning('Langfuse tracing failed.', ExceptionContext::of($exception));
         }
     }
 }

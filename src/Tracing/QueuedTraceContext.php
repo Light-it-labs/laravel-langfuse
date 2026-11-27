@@ -8,6 +8,7 @@ use Illuminate\Contracts\Container\Container;
 use Illuminate\Log\Context\Events\ContextDehydrating;
 use Illuminate\Log\Context\Events\ContextHydrated;
 use Illuminate\Log\Context\Repository;
+use Lightit\Langfuse\Support\ExceptionContext;
 use Throwable;
 
 /**
@@ -107,7 +108,7 @@ final readonly class QueuedTraceContext
         try {
             $callback();
         } catch (Throwable $exception) {
-            $this->app->make('log')->warning('Langfuse tracing failed.', ['reason' => $exception->getMessage()]);
+            $this->app->make('log')->warning('Langfuse tracing failed.', ExceptionContext::of($exception));
         }
     }
 }

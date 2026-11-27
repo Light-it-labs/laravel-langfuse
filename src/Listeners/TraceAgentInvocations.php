@@ -29,6 +29,7 @@ use Laravel\Ai\Prompts\AgentPrompt;
 use Laravel\Ai\Responses\Data\ToolResult;
 use Lightit\Langfuse\LangfusePrompts;
 use Lightit\Langfuse\Otel\OtelTimestamp;
+use Lightit\Langfuse\Support\ExceptionContext;
 use Lightit\Langfuse\Tracing\Observation;
 use Lightit\Langfuse\Tracing\ObservationType;
 use Lightit\Langfuse\Tracing\PropagatedAttributes;
@@ -605,7 +606,7 @@ final class TraceAgentInvocations
         try {
             $handler();
         } catch (Throwable $exception) {
-            Log::warning('Langfuse agent tracing failed.', ['reason' => $exception->getMessage()]);
+            Log::warning('Langfuse agent tracing failed.', ExceptionContext::of($exception));
         }
     }
 }
