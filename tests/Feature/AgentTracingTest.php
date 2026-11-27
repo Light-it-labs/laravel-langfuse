@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Lightit\Langfuse\Tests\Feature\AgentTracing;
 
+use Composer\InstalledVersions;
+use Composer\Semver\VersionParser;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Context;
@@ -49,6 +51,28 @@ function flushed(): array
 function ofType(array $spans, string $type): array
 {
     return array_values(array_filter($spans, static fn (array $span): bool => $span['attributes'][A::OBSERVATION_TYPE] === $type));
+}
+
+/**
+ * The one span of a type with this name, past the runs laravel/ai adds on its own (since 1.4.1 a
+ * new conversation's title is generated as a `ConversationTitleAgent` run).
+ *
+ * @param list<array<string, mixed>> $spans
+ *
+ * @return array<string, mixed>
+ */
+function named(array $spans, string $type, string $name): array
+{
+    $matches = array_values(array_filter(ofType($spans, $type), static fn (array $span): bool => $span['name'] === $name));
+
+    expect($matches)->toHaveCount(1);
+
+    return $matches[0];
+}
+
+function laravelAiAtLeast(string $version): bool
+{
+    return InstalledVersions::satisfies(new VersionParser(), 'laravel/ai', '>=' . $version);
 }
 
 /**
@@ -230,10 +254,18 @@ describe('the tool loop', function (): void {
             ->and($generations[1]['startTimeUnixNano'] >= $tool['endTimeUnixNano'])->toBeTrue();
     });
 
-    it('marks a failed tool as ERROR, and the agent it aborted', function (): void {
+    it('marks a failed tool as ERROR, and the agent only when the failure aborted it', function (): void {
         SupportAgent::fake([new ToolCall('call-1', 'BrokenTool', [])]);
 
-        expect(fn () => (new SupportAgent())->prompt('Break it'))->toThrow(RuntimeException::class);
+        // Since laravel/ai 1.4.0 the model gets a tool's exception as its result and the run goes on;
+        // before, the exception aborted the run.
+        $recovers = laravelAiAtLeast('1.4.0');
+
+        if ($recovers) {
+            (new SupportAgent())->prompt('Break it');
+        } else {
+            expect(fn () => (new SupportAgent())->prompt('Break it'))->toThrow(RuntimeException::class);
+        }
 
         $spans = flushed();
         [$tool] = ofType($spans, 'tool');
@@ -241,7 +273,8 @@ describe('the tool loop', function (): void {
 
         expect($tool['attributes'][A::OBSERVATION_LEVEL])->toBe('ERROR')
             ->and($tool['attributes'][A::OBSERVATION_STATUS_MESSAGE])->toBe('The order service is down.')
-            ->and($agent['attributes'][A::OBSERVATION_LEVEL])->toBe('ERROR')
+            ->and($agent['attributes'][A::OBSERVATION_LEVEL] ?? null)->toBe($recovers ? null : 'ERROR')
+            ->and(ofType($spans, 'generation'))->toHaveCount($recovers ? 2 : 1)
             ->and(app(Tracer::class)->current())->toBeNull()
             ->and(app(Tracer::class)->openObservations())->toBe([]);
     });
@@ -394,7 +427,7 @@ describe('approvals and sessions', function (): void {
         $response = (new ChatAgent())->prompt('Refund order A-1001');
 
         $spans = flushed();
-        [$agent] = ofType($spans, 'agent');
+        $agent = named($spans, 'agent', 'ChatAgent');
 
         // laravel/ai 1.x mints the conversation id itself rather than asking the store for one.
         expect($response->conversationId)->toBeString()->not->toBe('')

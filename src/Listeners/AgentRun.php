@@ -41,10 +41,19 @@ final class AgentRun
      */
     private array $finished = [];
 
+    /**
+     * @param bool $awaitsSessionId whether finished children wait for a session id the run ends with,
+     *                              its own conversation's or the parent run's
+     * @param bool $awaitsConversation whether the id comes from this run's own new conversation
+     * @param AgentRun|null $parent the run this one is nested under, which ends what this one holds
+     *                              when the id is the parent's to learn
+     */
     public function __construct(
         public readonly Observation $observation,
         public readonly bool $streamed,
         public readonly bool $awaitsSessionId,
+        public readonly bool $awaitsConversation = false,
+        public readonly AgentRun|null $parent = null,
     ) {
     }
 
@@ -63,6 +72,14 @@ final class AgentRun
         }
 
         $child->end($at);
+    }
+
+    /**
+     * Holds an observation a nested run already finished, to end with this run.
+     */
+    public function hold(Observation $observation, OtelTimestamp $at): void
+    {
+        $this->finished[] = [$observation, $at];
     }
 
     public function settleFailedStep(): void
@@ -92,6 +109,21 @@ final class AgentRun
 
         $this->generations = [];
         $this->tools = [];
+
+        // A run nested in one still waiting for its new conversation (laravel/ai titles a new
+        // conversation with an agent run of its own) hands everything to it, to end with its id.
+        if ($sessionId === null && $this->parent?->awaitsSessionId === true) {
+            foreach ($this->finished as [$child, $at]) {
+                $this->parent->hold($child, $at);
+            }
+
+            $this->finished = [];
+            $at = OtelTimestamp::now();
+            $this->observation->finishedAt($at);
+            $this->parent->hold($this->observation, $at);
+
+            return;
+        }
 
         $session = $sessionId === null ? null : PropagatedAttributes::make(sessionId: $sessionId);
 
