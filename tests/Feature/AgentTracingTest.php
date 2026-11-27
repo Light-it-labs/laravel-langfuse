@@ -19,14 +19,18 @@ use Laravel\Ai\Responses\Data\ToolCall;
 use Laravel\Ai\Responses\Data\TextUsage;
 use Laravel\Ai\Responses\TextResponse;
 use Lightit\Langfuse\Export\Exporter;
+use Lightit\Langfuse\Export\WorkLifecycle;
+use Lightit\Langfuse\Listeners\AgentRun;
 use Lightit\Langfuse\Otel\LangfuseAttributes as A;
 use Lightit\Langfuse\Requests\GetPromptRequest;
 use Lightit\Langfuse\Tests\Support\Agents\ChatAgent;
+use Lightit\Langfuse\Tests\Support\Agents\ConversationalSupportAgent;
 use Lightit\Langfuse\Tests\Support\Agents\ManagedAgent;
 use Lightit\Langfuse\Tests\Support\Agents\SummarizerAgent;
 use Lightit\Langfuse\Tests\Support\Agents\SupportAgent;
 use Lightit\Langfuse\Tests\Support\InMemoryConversationStore;
 use Lightit\Langfuse\Tests\Support\InMemoryExporter;
+use Lightit\Langfuse\Tracing\ObservationType;
 use Lightit\Langfuse\Tracing\PropagatedAttributes;
 use Lightit\Langfuse\Tracing\Tracer;
 use RuntimeException;
@@ -67,6 +71,30 @@ function named(array $spans, string $name): array
     }
 
     throw new \RuntimeException("No span named {$name} was exported.");
+}
+
+/**
+ * @param list<array<string, mixed>> $spans
+ * @param array<string, mixed> $parent
+ *
+ * @return list<array<string, mixed>>
+ */
+function childrenOf(array $spans, array $parent): array
+{
+    return array_values(array_filter($spans, static fn (array $span): bool => ($span['parentSpanId'] ?? null) === $parent['spanId']));
+}
+
+/**
+ * @param list<array<string, mixed>> $spans
+ */
+function expectEverySession(array $spans, string $sessionId): void
+{
+    expect($spans)->not->toBeEmpty()
+        ->and($sessionId)->not->toBe('');
+
+    foreach ($spans as $span) {
+        expect($span['attributes'][A::SESSION_ID] ?? null)->toBe($sessionId, "{$span['name']} carries no session id.");
+    }
 }
 
 /**
@@ -267,9 +295,16 @@ describe('the tool loop', function (): void {
         expect($aborted)->toBe(! class_exists(ToolExecutionException::class))
             ->and($tool['attributes'][A::OBSERVATION_LEVEL])->toBe('ERROR')
             ->and($tool['attributes'][A::OBSERVATION_STATUS_MESSAGE])->toBe('The order service is down.')
-            ->and($agent['attributes'][A::OBSERVATION_LEVEL] ?? 'DEFAULT')->toBe($aborted ? 'ERROR' : 'DEFAULT')
             ->and(app(Tracer::class)->current())->toBeNull()
             ->and(app(Tracer::class)->openObservations())->toBe([]);
+
+        if ($aborted) {
+            expect($agent['attributes'][A::OBSERVATION_LEVEL])->toBe('ERROR');
+        } else {
+            // A level left at DEFAULT is not sent at all.
+            expect($agent['attributes'])->not->toHaveKey(A::OBSERVATION_LEVEL)
+                ->and(ofType($spans, 'generation'))->toHaveCount(2);
+        }
     });
 
     it('nests a sub-agent under the tool that called it', function (): void {
@@ -443,10 +478,124 @@ describe('approvals and sessions', function (): void {
         $spans = flushed();
         $chat = named($spans, 'ChatAgent');
         $title = named($spans, 'ConversationTitleAgent');
+        $titleGenerations = childrenOf($spans, $title);
 
-        expect($title['parentSpanId'] ?? null)->toBe($chat['spanId'])
-            ->and($title['attributes'][A::SESSION_ID])->toBe($response->conversationId)
-            ->and($spans)->each(fn ($span) => $span->attributes->{A::SESSION_ID}->toBe($response->conversationId));
+        // The run, its generation, the title agent and the title agent's generation.
+        expect($spans)->toHaveCount(4)
+            ->and($title['parentSpanId'] ?? null)->toBe($chat['spanId'])
+            ->and($titleGenerations)->toHaveCount(1);
+        expectEverySession($spans, (string) $response->conversationId);
+    });
+
+    it('keeps the real times of a handed-off title agent and its generation, inside the run', function (): void {
+        if (! class_exists(ConversationTitleAgent::class)) {
+            $this->markTestSkipped('laravel/ai before 1.4 titles a conversation without an agent run.');
+        }
+
+        ChatAgent::fake([
+            AgentResponse::fakeWithPendingApprovals([new PendingApproval('call-1', 'RefundOrder', ['order' => 'A-1001'])]),
+        ]);
+
+        (new ChatAgent())->prompt('Refund order A-1001');
+
+        $spans = flushed();
+        $chat = named($spans, 'ChatAgent');
+        $title = named($spans, 'ConversationTitleAgent');
+        [$titleGeneration] = childrenOf($spans, $title);
+
+        expect($title['startTimeUnixNano'] >= $chat['startTimeUnixNano'])->toBeTrue()
+            ->and($titleGeneration['startTimeUnixNano'] >= $title['startTimeUnixNano'])->toBeTrue()
+            ->and($titleGeneration['endTimeUnixNano'] <= $title['endTimeUnixNano'])->toBeTrue()
+            // Ended when it finished, not when the run that stamped its session ended.
+            ->and($title['endTimeUnixNano'] < $chat['endTimeUnixNano'])->toBeTrue()
+            ->and($titleGeneration['endTimeUnixNano'] < $chat['endTimeUnixNano'])->toBeTrue();
+    });
+
+    it('ends a handed-off title agent without a session when the run fails', function (): void {
+        if (! class_exists(ConversationTitleAgent::class)) {
+            $this->markTestSkipped('laravel/ai before 1.4 titles a conversation without an agent run.');
+        }
+
+        ConversationalSupportAgent::fake([
+            new ToolCall('call-1', 'LookupOrder', ['order' => 'A-1001']),
+            fn (): never => throw new RuntimeException('The provider went away.'),
+        ]);
+
+        expect(fn () => (new ConversationalSupportAgent())->forUser((object) ['id' => 7])->prompt('Where is order A-1001?'))
+            ->toThrow(RuntimeException::class, 'The provider went away.');
+
+        $spans = flushed();
+        $run = named($spans, 'ConversationalSupportAgent');
+        $title = named($spans, 'ConversationTitleAgent');
+
+        expect($run['attributes'][A::OBSERVATION_LEVEL])->toBe('ERROR')
+            ->and($title['parentSpanId'] ?? null)->toBe($run['spanId'])
+            ->and($title['attributes'])->not->toHaveKey(A::SESSION_ID)
+            ->and($title['endTimeUnixNano'] <= $run['endTimeUnixNano'])->toBeTrue()
+            ->and(app(Tracer::class)->openObservations())->toBe([]);
+    });
+
+    it('stamps a new conversation on its sub-agents, however deep, once the run ends', function (): void {
+        ConversationalSupportAgent::fake([
+            new ToolCall('call-1', 'SupportAgent', ['task' => 'Summarize order A-1001']),
+            'Here is what I found.',
+        ]);
+        SupportAgent::fake([
+            new ToolCall('call-2', 'SummarizerAgent', ['task' => 'Summarize the notes']),
+            'Summarized.',
+        ]);
+        SummarizerAgent::fake(['In transit.']);
+
+        $response = (new ConversationalSupportAgent())->forUser((object) ['id' => 7])->prompt('What happened to order A-1001?');
+
+        $spans = flushed();
+        $run = named($spans, 'ConversationalSupportAgent');
+        $support = named($spans, 'SupportAgent');
+        $summarizer = named($spans, 'SummarizerAgent');
+        $toolNamed = fn (string $name): array => array_values(array_filter(ofType($spans, 'tool'), fn (array $t): bool => $t['name'] === $name))[0];
+
+        expect($toolNamed('SupportAgent')['parentSpanId'])->toBe($run['spanId'])
+            ->and($support['parentSpanId'])->toBe($toolNamed('SupportAgent')['spanId'])
+            ->and($toolNamed('SummarizerAgent')['parentSpanId'])->toBe($support['spanId'])
+            ->and($summarizer['parentSpanId'])->toBe($toolNamed('SummarizerAgent')['spanId'])
+            ->and($summarizer['endTimeUnixNano'] < $run['endTimeUnixNano'])->toBeTrue();
+        expectEverySession($spans, (string) $response->conversationId);
+    });
+
+    it('leaves what a run that never ended was holding to the end of the unit of work, at its real times and without a session', function (): void {
+        $tracer = app(Tracer::class);
+        $outer = $tracer->startObservation('ChatAgent', as: ObservationType::Agent);
+        $owner = new AgentRun($outer, streamed: false, awaitsSessionId: true);
+        $inner = $tracer->startObservation('ConversationTitleAgent', as: ObservationType::Agent, parent: $outer);
+        $nested = new AgentRun($inner, streamed: false, awaitsSessionId: false, sessionOwner: $owner);
+        $generation = $tracer->startObservation('title-generation', as: ObservationType::Generation, parent: $inner);
+
+        $nested->finish($generation);
+        $nested->end(null);
+
+        expect(flushed())->toBe([])
+            ->and($generation->finishedAt)->not->toBeNull()
+            ->and($inner->finishedAt)->not->toBeNull();
+
+        // The enclosing run never reaches end(): an abandoned stream, a killed job.
+        WorkLifecycle::finish(app());
+
+        $spans = test()->exporter->spans();
+        $title = named($spans, 'ConversationTitleAgent');
+        $titleGeneration = named($spans, 'title-generation');
+        $chat = named($spans, 'ChatAgent');
+
+        expect($spans)->toHaveCount(3)
+            ->and($titleGeneration['endTimeUnixNano'])->toBe($generation->finishedAt?->toNanoString())
+            ->and($title['endTimeUnixNano'])->toBe($inner->finishedAt?->toNanoString())
+            ->and($title['attributes'])->not->toHaveKey(A::OBSERVATION_LEVEL)
+            ->and($chat['attributes'][A::OBSERVATION_LEVEL])->toBe('WARNING');
+
+        foreach ($spans as $span) {
+            expect($span['attributes'])->not->toHaveKey(A::SESSION_ID);
+        }
+
+        expect($tracer->openObservations())->toBe([]);
     });
 
     it('stamps a continued conversation on every observation from the start', function (): void {
