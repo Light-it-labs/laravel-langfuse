@@ -154,6 +154,39 @@ Langfuse::createEvent('cache-miss');
 $url = Langfuse::getTraceUrl();
 ```
 
+## Scores
+
+Scores record how good a trace, an observation or a session was: user feedback, an evaluator's verdict, a correction. They follow Python's `create_score`, `span.score` and `span.score_trace`:
+
+```php
+use Lightit\Langfuse\Facades\Langfuse;
+use Lightit\Langfuse\Scores\ScoreDataType;
+
+// On an observation you hold, or its whole trace
+$span->score(name: 'accuracy', value: 0.92, comment: 'Minor irrelevant details');
+$span->scoreTrace(name: 'resolved', value: true, dataType: ScoreDataType::Boolean);
+
+// The current observation or trace, inside observe() or startAsCurrentObservation()
+Langfuse::scoreCurrentSpan(name: 'relevance', value: 0.85);
+Langfuse::scoreCurrentTrace(name: 'overall_quality', value: 0.95);
+
+// By id, from anywhere: a feedback endpoint, a queued evaluator
+Langfuse::createScore(
+    name: 'user-feedback',
+    value: 'helpful',
+    traceId: $traceId,
+    observationId: $observationId,  // optional; needs traceId
+    scoreId: "feedback-{$message->id}",  // optional; sending it again updates the score
+);
+Langfuse::createScore(name: 'session-rating', value: 4, sessionId: $conversation->id);
+```
+
+- `NUMERIC` and `BOOLEAN` take a number (`true` is sent as `1.0`), `CATEGORICAL`, `TEXT` and `CORRECTION` a string. Without `dataType`, Langfuse infers NUMERIC or CATEGORICAL from the value.
+- A score is buffered and sent with the request's or job's observations, after the response, so scoring never waits on Langfuse. It goes to `POST /api/public/scores` in batches of up to 15, as in Python, retried up to three times if Langfuse is briefly unavailable. In queue mode it goes through `ExportScoresJob`, which tries again for a few minutes before giving up. A score Langfuse rejects is logged and dropped; nothing is ever thrown. Langfuse checks a `configId` later, on its side, and silently drops a score whose config doesn't exist.
+- A score is sent only while tracing is on and both keys are set, and is dropped with its trace when `LANGFUSE_SAMPLE_RATE` samples the trace out. Session and dataset run scores are always kept.
+- Its environment is `environment:` if given, else the scored observation's (a propagated one), else `LANGFUSE_TRACING_ENVIRONMENT`.
+- **The comment, the metadata and a string value are sent as given**, as in Python: neither the mask nor `LANGFUSE_CAPTURE_CONTENT` applies to them. Put ids and labels there, never patient data.
+
 ## Prompt management
 
 ```php
@@ -168,6 +201,7 @@ Prompts are kept in Laravel's cache, refreshed in the background and retried lik
 
 ```php
 use Lightit\Langfuse\Facades\Langfuse;
+use Lightit\Langfuse\Testing\RecordedScore;
 
 $fake = Langfuse::fake();
 
@@ -176,9 +210,13 @@ $fake = Langfuse::fake();
 $fake->assertObservation('SupportAgent')
     ->assertObservationCount(3)
     ->assertNoContentSent();   // the PHI guard
+
+$fake->assertScored('user-feedback', fn (RecordedScore $score) => $score->value === 'helpful')
+    ->assertNotScored('accuracy');
+// or ->assertNothingScored(), and $fake->scores() to inspect them
 ```
 
-The fake only replaces the exporter, so listeners, capture, masking and sampling run as they do in production, and it records observations in the shape Langfuse reads back.
+The fake only replaces the exporter, so listeners, capture, masking and sampling run as they do in production. It records observations in the shape Langfuse reads back, and scores as they were sent. `assertNoContentSent()` checks observations only: a score's comment and metadata are never masked, so keeping them free of PHI is up to the code that writes them.
 
 ## Differences from the Python SDK
 
@@ -191,6 +229,8 @@ Each of these comes from something PHP or Laravel can't do the Python way, or fr
 - Content capture is off by default because of PHI; Python captures by default.
 - An invalid setting logs a warning and falls back to its default; Python raises at start-up.
 - Spans travel as OTLP/JSON instead of protobuf.
+- Scores are sent when the request or job ends rather than by a background thread within a second. Their three tries share `LANGFUSE_TIMEOUT` instead of each getting it, and they are tried even while the export is paused. In queue mode a batch Langfuse could not take is retried by the queue for a few minutes, where Python drops it after three tries.
+- A score's timestamp is always a `DateTimeInterface`, so there is no naive time to read as UTC.
 
 To Langfuse, the package presents itself as the Python SDK 5.0.2 (scope `langfuse-sdk`), so Langfuse processes its spans and metadata the same way it processes Python's.
 

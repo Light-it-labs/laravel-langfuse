@@ -18,6 +18,10 @@ _Avoid_: Span (except when talking about OTLP on the wire), event
 An observation that is a single call to a model, carrying the model, its usage and its cost.
 _Avoid_: Completion, LLM call
 
+**Score**:
+An evaluation attached to a trace, an observation, a session or a dataset run: user feedback, an evaluator's verdict or a correction, as a number, a boolean or a label.
+_Avoid_: Rating, grade, feedback (for the record itself)
+
 **Usage details**:
 The token counts of a generation, split by kind (input, cached input, output, reasoning), from which Langfuse derives cost.
 _Avoid_: Tokens, usage
