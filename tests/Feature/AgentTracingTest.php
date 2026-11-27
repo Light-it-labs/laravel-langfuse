@@ -7,9 +7,11 @@ namespace Lightit\Langfuse\Tests\Feature\AgentTracing;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Context;
+use Laravel\Ai\Agents\ConversationTitleAgent;
 use Laravel\Ai\Approvals\PendingApproval;
 use Laravel\Ai\Contracts\ConversationStore;
 use Laravel\Ai\Exceptions\RateLimitedException;
+use Laravel\Ai\Exceptions\ToolExecutionException;
 use Laravel\Ai\Files\Base64Image;
 use Laravel\Ai\Responses\AgentResponse;
 use Laravel\Ai\Responses\Data\Meta;
@@ -49,6 +51,22 @@ function flushed(): array
 function ofType(array $spans, string $type): array
 {
     return array_values(array_filter($spans, static fn (array $span): bool => $span['attributes'][A::OBSERVATION_TYPE] === $type));
+}
+
+/**
+ * @param list<array<string, mixed>> $spans
+ *
+ * @return array<string, mixed>
+ */
+function named(array $spans, string $name): array
+{
+    foreach ($spans as $span) {
+        if ($span['name'] === $name) {
+            return $span;
+        }
+    }
+
+    throw new \RuntimeException("No span named {$name} was exported.");
 }
 
 /**
@@ -230,18 +248,26 @@ describe('the tool loop', function (): void {
             ->and($generations[1]['startTimeUnixNano'] >= $tool['endTimeUnixNano'])->toBeTrue();
     });
 
-    it('marks a failed tool as ERROR, and the agent it aborted', function (): void {
-        SupportAgent::fake([new ToolCall('call-1', 'BrokenTool', [])]);
+    it('marks a failed tool as ERROR, and the agent only when the failure ended its run', function (): void {
+        SupportAgent::fake([new ToolCall('call-1', 'BrokenTool', []), 'Sorry, the order service is down.']);
 
-        expect(fn () => (new SupportAgent())->prompt('Break it'))->toThrow(RuntimeException::class);
+        try {
+            (new SupportAgent())->prompt('Break it');
+            $aborted = false;
+        } catch (RuntimeException) {
+            $aborted = true;
+        }
 
         $spans = flushed();
         [$tool] = ofType($spans, 'tool');
         [$agent] = ofType($spans, 'agent');
 
-        expect($tool['attributes'][A::OBSERVATION_LEVEL])->toBe('ERROR')
+        // laravel/ai 1.4 hands a failed tool back to the model as a failed result; before that, the
+        // failure ended the run.
+        expect($aborted)->toBe(! class_exists(ToolExecutionException::class))
+            ->and($tool['attributes'][A::OBSERVATION_LEVEL])->toBe('ERROR')
             ->and($tool['attributes'][A::OBSERVATION_STATUS_MESSAGE])->toBe('The order service is down.')
-            ->and($agent['attributes'][A::OBSERVATION_LEVEL])->toBe('ERROR')
+            ->and($agent['attributes'][A::OBSERVATION_LEVEL] ?? 'DEFAULT')->toBe($aborted ? 'ERROR' : 'DEFAULT')
             ->and(app(Tracer::class)->current())->toBeNull()
             ->and(app(Tracer::class)->openObservations())->toBe([]);
     });
@@ -394,13 +420,33 @@ describe('approvals and sessions', function (): void {
         $response = (new ChatAgent())->prompt('Refund order A-1001');
 
         $spans = flushed();
-        [$agent] = ofType($spans, 'agent');
+        $agent = named($spans, 'ChatAgent');
 
         // laravel/ai 1.x mints the conversation id itself rather than asking the store for one.
         expect($response->conversationId)->toBeString()->not->toBe('')
             ->and(metadataOf($agent)['awaiting_approval'])->toBe(['RefundOrder'])
             ->and($spans)->each(fn ($span) => $span->attributes->{A::SESSION_ID}->toBe($response->conversationId))
             ->and(app(Tracer::class)->openObservations())->toBe([]);
+    });
+
+    it('nests the title agent of a new conversation under its run, with the conversation as its session', function (): void {
+        if (! class_exists(ConversationTitleAgent::class)) {
+            $this->markTestSkipped('laravel/ai before 1.4 titles a conversation without an agent run.');
+        }
+
+        ChatAgent::fake([
+            AgentResponse::fakeWithPendingApprovals([new PendingApproval('call-1', 'RefundOrder', ['order' => 'A-1001'])]),
+        ]);
+
+        $response = (new ChatAgent())->prompt('Refund order A-1001');
+
+        $spans = flushed();
+        $chat = named($spans, 'ChatAgent');
+        $title = named($spans, 'ConversationTitleAgent');
+
+        expect($title['parentSpanId'] ?? null)->toBe($chat['spanId'])
+            ->and($title['attributes'][A::SESSION_ID])->toBe($response->conversationId)
+            ->and($spans)->each(fn ($span) => $span->attributes->{A::SESSION_ID}->toBe($response->conversationId));
     });
 
     it('stamps a continued conversation on every observation from the start', function (): void {

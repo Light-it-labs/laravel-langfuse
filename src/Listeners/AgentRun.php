@@ -41,23 +41,43 @@ final class AgentRun
      */
     private array $finished = [];
 
+    /**
+     * @param AgentRun|null $sessionOwner the enclosing run that learns the session id when it ends
+     */
     public function __construct(
         public readonly Observation $observation,
         public readonly bool $streamed,
         public readonly bool $awaitsSessionId,
+        private readonly AgentRun|null $sessionOwner = null,
     ) {
     }
 
     /**
-     * Ends a child now, or once the run ends when the session id is still to come.
+     * The run that will stamp this one's session id: itself when it awaits one, else the enclosing
+     * run that does.
+     */
+    public function sessionOwner(): self|null
+    {
+        return $this->awaitsSessionId ? $this : $this->sessionOwner;
+    }
+
+    /**
+     * Ends a child now, or once the run that learns the session id ends.
      */
     public function finish(Observation $child, OtelTimestamp|null $at = null): void
     {
         $at ??= OtelTimestamp::now();
+        $owner = $this->sessionOwner();
 
-        if ($this->awaitsSessionId) {
+        if ($owner === $this) {
             $this->finished[] = [$child, $at];
             $child->finishedAt($at);
+
+            return;
+        }
+
+        if ($owner !== null) {
+            $owner->finish($child, $at);
 
             return;
         }
@@ -107,6 +127,12 @@ final class AgentRun
 
         if ($session !== null) {
             $this->observation->propagate($session);
+        }
+
+        if ($this->sessionOwner !== null && ! $this->awaitsSessionId) {
+            $this->sessionOwner->finish($this->observation);
+
+            return;
         }
 
         $this->observation->end();

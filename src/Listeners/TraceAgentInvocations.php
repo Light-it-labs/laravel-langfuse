@@ -415,10 +415,12 @@ final class TraceAgentInvocations
         $capture = $this->tracer->capturesContent();
         $streamed = $event instanceof StreamingAgent;
 
+        $parent = $this->parentFor($event->invocationId, $prompt);
+
         $observation = $this->tracer->startObservation(
             name: class_basename($agent),
             as: ObservationType::Agent,
-            parent: $this->parentFor($event->invocationId, $prompt),
+            parent: $parent,
             input: $capture && $prompt->prompt !== '' ? $prompt->prompt : null,
             metadata: [
                 'agent' => $agent::class,
@@ -443,7 +445,32 @@ final class TraceAgentInvocations
             $this->tracer->activate($observation);
         }
 
-        return new AgentRun($observation, streamed: $streamed, awaitsSessionId: $awaitsSessionId && $observation->recording);
+        return new AgentRun(
+            $observation,
+            streamed: $streamed,
+            awaitsSessionId: $awaitsSessionId && $observation->recording,
+            sessionOwner: $this->sessionOwnerFor($parent),
+        );
+    }
+
+    /**
+     * The open run, around a nested one, that will learn the session id only when it ends: a new
+     * conversation's run around its sub-agents, or around the title agent laravel/ai 1.4 runs
+     * before the conversation exists.
+     */
+    private function sessionOwnerFor(Observation|null $parent): AgentRun|null
+    {
+        if ($parent === null) {
+            return null;
+        }
+
+        foreach ($this->runs as $run) {
+            if ($run->observation === $parent || in_array($parent, $run->tools, true)) {
+                return $run->sessionOwner();
+            }
+        }
+
+        return null;
     }
 
     /**
