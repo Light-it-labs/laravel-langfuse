@@ -6,6 +6,7 @@ namespace Lightit\Langfuse\Tracing;
 
 use Closure;
 use DateTimeInterface;
+use Illuminate\Container\Container;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Log;
 use Lightit\Langfuse\Export\Exporter;
@@ -82,7 +83,7 @@ final class Tracer
     public function __construct(
         private readonly Exporter $exporter,
         private readonly Masker $masker,
-        private readonly ScoreExporter $scoreExporter,
+        private readonly ScoreExporter|null $scoreExporter = null,
     ) {
         $this->propagation = PropagatedAttributes::none();
         $this->lastExportAt = self::clock();
@@ -477,12 +478,9 @@ final class Tracer
     }
 
     /**
-     * The Python SDK's `create_score`: a no-op while tracing is off or a key is missing, and
-     * dropped when its trace is sampled out. Scores without a trace (session and dataset run
-     * scores) and scores for a trace id that isn't 32 hex characters are always kept. Like
-     * Python, the comment and metadata are sent as given: neither the mask nor content capture
-     * applies to them. Buffered until the end of the unit of work, so scoring never waits on
-     * Langfuse; it never throws.
+     * Buffers a score for the next flush. A no-op while tracing is off or a key is missing, and
+     * dropped with its trace when that is sampled out; a score without a trace, or whose trace id
+     * no sampler can read, is kept. The comment and metadata are not masked, as in Python.
      *
      * @param ScoreDataType|string|null $dataType sent as given; Langfuse validates it
      */
@@ -523,7 +521,7 @@ final class Tracer
                 'metadata' => self::scoreMetadata($metadata),
             ], static fn (mixed $field): bool => $field !== null);
 
-            // A trace id Python can't sample by (not 32 hex characters) keeps its score.
+            // Python force-samples a score whose trace id isn't 32 hex characters.
             $sampled = $traceId === null
                 || preg_match('/^[0-9a-f]{32}$/', $traceId) !== 1
                 || Sampler::keeps($traceId, $this->sampleRate());
@@ -568,16 +566,16 @@ final class Tracer
         $this->scores = [];
 
         try {
-            $this->scoreExporter->exportScores($scores);
+            $this->scoreExporter()->exportScores($scores);
         } catch (Throwable $exception) {
             $this->report($exception);
         }
     }
 
     /**
-     * Scores wait for the end of the unit of work, or the next flush, rather than the flush interval:
-     * a score is often written from inside the request it describes. Only a full buffer drains
-     * inline.
+     * Scores wait for the end of the unit of work or an explicit flush, not the flush interval, since
+     * they are often written from inside the request they describe. A buffer that reaches
+     * `flush_at` drains inline, which can hold the caller for up to `langfuse.timeout`.
      *
      * @param array<string, mixed> $score
      */
@@ -591,9 +589,19 @@ final class Tracer
 
         $this->scores[] = $score;
 
-        if (count($this->scores) >= Settings::number('langfuse.flush_at', 512, 1)) {
+        if (count($this->scores) >= Settings::flushAt()) {
             $this->flushScores();
         }
+    }
+
+    /**
+     * A tracer built by hand, without a score exporter, sends scores where its exporter does when
+     * it can take them, else where the container sends them.
+     */
+    private function scoreExporter(): ScoreExporter
+    {
+        return $this->scoreExporter
+            ?? ($this->exporter instanceof ScoreExporter ? $this->exporter : Container::getInstance()->make(ScoreExporter::class));
     }
 
     /**
@@ -651,7 +659,7 @@ final class Tracer
 
         $this->buffer[] = $span;
 
-        if (count($this->buffer) >= Settings::number('langfuse.flush_at', 512, 1)
+        if (count($this->buffer) >= Settings::flushAt()
             || self::clock() - $this->lastExportAt > Settings::number('langfuse.flush_interval', 5, 0)) {
             $this->flushSpans();
         }

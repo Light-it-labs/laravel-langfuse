@@ -18,6 +18,7 @@ use Lightit\Langfuse\Export\ExportPause;
 use Lightit\Langfuse\Export\Exporter;
 use Lightit\Langfuse\Export\HttpExporter;
 use Lightit\Langfuse\Export\QueueExporter;
+use Lightit\Langfuse\Export\ScoreBatchSender;
 use Lightit\Langfuse\Export\ScoreExporter;
 use Lightit\Langfuse\Export\WorkLifecycle;
 use Lightit\Langfuse\Listeners\TraceAgentInvocations;
@@ -126,9 +127,21 @@ final class LangfuseServiceProvider extends ServiceProvider
             ? $app->make(QueueExporter::class)
             : $app->make(HttpExporter::class));
 
-        $this->app->bind(ScoreExporter::class, static fn (Application $app): ScoreExporter => Config::get('langfuse.export') === 'queue'
-            ? $app->make(QueueExporter::class)
-            : $app->make(HttpExporter::class));
+        // Scores follow an app's own exporter when it can take them, so a redacting or recording
+        // exporter bound in place of the package's isn't bypassed.
+        $this->app->bind(ScoreExporter::class, static function (Application $app): ScoreExporter {
+            $exporter = $app->make(Exporter::class);
+
+            if ($exporter instanceof ScoreExporter) {
+                return $exporter;
+            }
+
+            return Config::get('langfuse.export') === 'queue'
+                ? $app->make(QueueExporter::class)
+                : $app->make(HttpExporter::class);
+        });
+
+        $this->app->bind(ScoreBatchSender::class, HttpExporter::class);
     }
 
     private function bootExport(): void

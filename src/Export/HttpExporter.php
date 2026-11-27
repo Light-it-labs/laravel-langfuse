@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Lightit\Langfuse\Export;
 
+use Closure;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Sleep;
@@ -12,6 +13,7 @@ use Lightit\Langfuse\Requests\CreateScoresRequest;
 use Lightit\Langfuse\Requests\ExportTracesRequest;
 use Lightit\Langfuse\Support\Settings;
 use Saloon\Exceptions\Request\FatalRequestException;
+use Saloon\Http\Request;
 use Saloon\Http\Response;
 use Throwable;
 
@@ -21,16 +23,14 @@ use Throwable;
  * retries it for the Python SDK; after a batch finally fails, the export pause takes over.
  *
  * Scores go to `POST /api/public/scores`, retried as the Python SDK's score consumer retries them.
+ * The span pause doesn't apply to them, and a failed score batch doesn't pause span exports.
  */
-final readonly class HttpExporter implements Exporter, ScoreExporter
+final readonly class HttpExporter implements Exporter, ScoreExporter, ScoreBatchSender
 {
-    private const int MAX_RETRIES = 6;
-
-    private const int SCORE_TRIES = 3;
-
-    private const float JITTER = 0.2;
-
-    private const array RETRYABLE_STATUSES = [429, 502, 503, 504];
+    /**
+     * Guzzle reads a zero timeout as none at all.
+     */
+    private const float MIN_REQUEST_TIMEOUT_SECONDS = 0.001;
 
     public function __construct(
         private LangfuseConnector $connector,
@@ -81,86 +81,67 @@ final readonly class HttpExporter implements Exporter, ScoreExporter
         }
 
         try {
-            $this->sendWithRetries($payload);
+            $outcome = $this->sendWithRetries(
+                RetryPolicy::spans(),
+                static fn (float $timeout): Request => new ExportTracesRequest($payload, $timeout),
+                static function (string $reason, float $backoff): void {
+                    Log::warning(sprintf('Transient error %s encountered while exporting span batch, retrying in %.2fs.', $reason, $backoff));
+                },
+            );
         } catch (Throwable $exception) {
             // A lost batch is never observable downstream either way, so it must not fail the app.
             Log::error('Failed to export span batch code: None, reason: ' . $exception->getMessage());
+            $this->pause->pause();
+
+            return;
+        }
+
+        if ($outcome->delivered) {
+            return;
+        }
+
+        if ($outcome->retryable) {
+            Log::error('Failed to export span batch due to timeout, max retries or shutdown.');
+            $this->pause->pause();
+
+            return;
+        }
+
+        Log::error("Failed to export span batch code: {$outcome->status}, reason: {$outcome->reason}");
+
+        // A 400 or 413 is this batch's fault, not Langfuse's health, so the next one still goes.
+        if (! in_array($outcome->status, [400, 413], true)) {
             $this->pause->pause();
         }
     }
 
     /**
-     * @param array<string, mixed> $payload
+     * Stops at the first batch Langfuse can't take, so an outage costs a flush one timeout rather
+     * than one per batch.
      */
-    private function sendWithRetries(array $payload): void
-    {
-        $timeout = Settings::number('langfuse.timeout', 5.0, 0.1, 300.0);
-        $deadline = self::now() + $timeout;
-
-        for ($retry = 0; $retry < self::MAX_RETRIES; $retry++) {
-            $backoff = 2 ** $retry * (1 - self::JITTER + self::random() * 2 * self::JITTER);
-            $status = null;
-
-            try {
-                // Guzzle reads a zero timeout as none at all, so the floor is a millisecond.
-                $response = $this->connector->send(new ExportTracesRequest($payload, max($deadline - self::now(), 0.001)));
-                $status = $response->status();
-                Settings::debug('Langfuse export sent.', ['status' => $status]);
-
-                if ($status >= 200 && $status < 400) {
-                    return;
-                }
-
-                $reason = $response->getPsrResponse()->getReasonPhrase();
-                $retryable = in_array($status, self::RETRYABLE_STATUSES, true);
-                $retryAfter = $retryable ? self::retryAfter($response) : null;
-                $backoff = $retryAfter ?? $backoff;
-            } catch (FatalRequestException $exception) {
-                $reason = $exception->getMessage();
-                $retryable = true;
-            }
-
-            if (! $retryable) {
-                Log::error("Failed to export span batch code: {$status}, reason: {$reason}");
-
-                // A 400 or 413 is this batch's fault, not Langfuse's health, so the next one still goes.
-                if (! in_array($status, [400, 413], true)) {
-                    $this->pause->pause();
-                }
-
-                return;
-            }
-
-            if ($retry + 1 === self::MAX_RETRIES || $backoff > $deadline - self::now()) {
-                Log::error('Failed to export span batch due to timeout, max retries or shutdown.');
-                $this->pause->pause();
-
-                return;
-            }
-
-            Log::warning(sprintf('Transient error %s encountered while exporting span batch, retrying in %.2fs.', $reason, $backoff));
-            Sleep::usleep((int) round($backoff * 1_000_000));
-        }
-    }
-
     public function exportScores(array $scores): void
     {
-        foreach (ScoreBatches::batches($scores) as $batch) {
-            $this->sendScores($batch);
+        $batches = ScoreBatches::batches($scores);
+
+        foreach ($batches as $index => $batch) {
+            if ($this->sendScores($batch)) {
+                continue;
+            }
+
+            $dropped = array_sum(array_map(count(...), array_slice($batches, $index + 1)));
+
+            if ($dropped > 0) {
+                Log::error("API error: Langfuse could not be reached; {$dropped} more scores from this flush will be dropped.");
+            }
+
+            return;
         }
     }
 
     /**
-     * Sends one batch of scores as the Python SDK's `ScoreConsumer._upload_batch` does: up to three
-     * tries, retrying connection errors, 429 and 5xx after an exponential wait with full jitter
-     * (up to 1 s, then 2 s). Unlike spans, a batch is tried even while exports are paused, since a
-     * score is often the only record of a user's feedback. Every try shares `langfuse.timeout`, so
-     * a slow Langfuse can't hold the process longer than spans would.
-     *
-     * Returns false only when Langfuse could not be reached or kept failing, so a queued job can
-     * try again later; a 207 or another 4xx is logged and counts as done, as in Python.
-     *
-     * @param list<array<string, mixed>> $batch
+     * Up to three tries within `langfuse.timeout`, retrying connection errors, 429 and 5xx after
+     * up to 1 s, then up to 2 s. A 207 or another 4xx is logged and counts as done: Langfuse won't
+     * take those scores on a retry either.
      */
     public function sendScores(array $batch): bool
     {
@@ -168,58 +149,84 @@ final readonly class HttpExporter implements Exporter, ScoreExporter
             return true;
         }
 
-        try {
-            return $this->sendScoresWithRetries($batch);
-        } catch (Throwable $exception) {
-            Log::error(sprintf('API error: Failed to send %d scores to Langfuse. Scores will be dropped. Error: %s', count($batch), $exception->getMessage()));
+        Settings::debug('Langfuse scores queued for export.', ['count' => count($batch)]);
 
+        try {
+            $outcome = $this->sendWithRetries(
+                RetryPolicy::scores(),
+                static fn (float $timeout): Request => new CreateScoresRequest($batch, $timeout),
+            );
+        } catch (Throwable $exception) {
+            Log::error(sprintf('API error: Failed to send %d scores to Langfuse. Error: %s', count($batch), $exception->getMessage()));
+
+            return false;
+        }
+
+        if ($outcome->response !== null) {
+            self::reportPartialSuccess($outcome->response, count($batch));
+        }
+
+        if ($outcome->delivered) {
             return true;
         }
+
+        if ($outcome->retryable) {
+            Log::error(sprintf('API error: Failed to send %d scores to Langfuse. Error: %s', count($batch), $outcome->reason));
+
+            return false;
+        }
+
+        Log::error(sprintf('API error: Langfuse rejected %d scores (code: %d, reason: %s). Rejected scores are not retried.', count($batch), $outcome->status, $outcome->reason));
+
+        return true;
     }
 
     /**
-     * @param list<array<string, mixed>> $batch
+     * Tries the request until it succeeds, fails in a way no retry would change, runs out of tries,
+     * or the next wait would pass `langfuse.timeout`. Each try gets only what is left of it.
+     *
+     * @param Closure(float): Request $request
+     * @param (Closure(string, float): void)|null $onRetry
      */
-    private function sendScoresWithRetries(array $batch): bool
+    private function sendWithRetries(RetryPolicy $policy, Closure $request, Closure|null $onRetry = null): SendOutcome
     {
-        $deadline = self::now() + Settings::number('langfuse.timeout', 5.0, 0.1, 300.0);
-        Settings::debug('Langfuse scores queued for export.', ['count' => count($batch)]);
+        $deadline = self::now() + Settings::timeout();
 
-        for ($try = 1; ; $try++) {
+        for ($retry = 0; ; $retry++) {
+            $backoff = $policy->backoff($retry);
+            $status = null;
+
             try {
-                $response = $this->connector->send(new CreateScoresRequest($batch, max($deadline - self::now(), 0.001)));
+                $response = $this->connector->send($request(max($deadline - self::now(), self::MIN_REQUEST_TIMEOUT_SECONDS)));
                 $status = $response->status();
-                Settings::debug('Langfuse score export sent.', ['status' => $status]);
+                Settings::debug('Langfuse export sent.', ['status' => $status]);
 
-                if ($status >= 200 && $status < 300) {
-                    self::reportPartialSuccess($response, count($batch));
-
-                    return true;
+                if ($policy->isSuccess($status)) {
+                    return SendOutcome::delivered($response);
                 }
 
-                $error = "code: {$status}, reason: {$response->getPsrResponse()->getReasonPhrase()}";
-                $retryable = $status >= 500 || $status === 429;
+                $reason = $response->getPsrResponse()->getReasonPhrase();
+
+                if (! $policy->isRetryable($status)) {
+                    return SendOutcome::rejected($status, $reason);
+                }
+
+                if ($policy->honoursRetryAfter) {
+                    $backoff = self::retryAfter($response) ?? $backoff;
+                }
             } catch (FatalRequestException $exception) {
-                $error = $exception->getMessage();
-                $retryable = true;
+                $reason = $exception->getMessage();
             }
 
-            if (! $retryable) {
-                Log::error(sprintf('API error: Langfuse rejected %d scores (%s). Rejected scores are not retried.', count($batch), $error));
-
-                return true;
+            if ($retry + 1 >= $policy->maxTries || $backoff > $deadline - self::now()) {
+                return SendOutcome::gaveUp($status, $status === null ? $reason : "code: {$status}, reason: {$reason}");
             }
 
-            $wait = self::random() * 2 ** ($try - 1);
-
-            if ($try >= self::SCORE_TRIES || $wait > $deadline - self::now()) {
-                Log::error(sprintf('API error: Failed to send %d scores to Langfuse. Error: %s', count($batch), $error));
-                $this->pause->pause();
-
-                return false;
+            if ($onRetry !== null) {
+                $onRetry($reason, $backoff);
             }
 
-            Sleep::usleep((int) round($wait * 1_000_000));
+            Sleep::usleep((int) round($backoff * 1_000_000));
         }
     }
 
@@ -233,7 +240,11 @@ final readonly class HttpExporter implements Exporter, ScoreExporter
             return;
         }
 
-        $body = $response->json();
+        try {
+            $body = $response->json();
+        } catch (Throwable) {
+            $body = [];
+        }
 
         Log::error(sprintf(
             'API error: Langfuse accepted %s and rejected %s of %d scores. Rejected scores are not retried.',
@@ -271,10 +282,5 @@ final readonly class HttpExporter implements Exporter, ScoreExporter
     private static function now(): float
     {
         return (float) Date::now()->format('U.u');
-    }
-
-    private static function random(): float
-    {
-        return mt_rand() / mt_getrandmax();
     }
 }

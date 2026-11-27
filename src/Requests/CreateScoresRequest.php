@@ -24,13 +24,13 @@ final class CreateScoresRequest extends Request implements HasBody
     use HasTimeout;
 
     /**
-     * Zero fractions are kept, so a score of 1 goes out as 1.0, as Python sends it.
+     * Zero fractions are kept, so a score of 1 goes out as 1.0, byte for byte what Python sends.
      */
     private const int ENCODE_FLAGS = JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE
         | JSON_PRESERVE_ZERO_FRACTION | JSON_INVALID_UTF8_SUBSTITUTE;
 
     /**
-     * One try per request: HttpExporter retries the batch the way the Python SDK's score consumer does.
+     * One try per request: HttpExporter retries the batch with the score consumer's policy.
      */
     public int|null $tries = 1;
 
@@ -67,12 +67,12 @@ final class CreateScoresRequest extends Request implements HasBody
 
     public function getConnectTimeout(): float
     {
-        return min(2.0, $this->getRequestTimeout());
+        return min(LangfuseConnector::MAX_EXPORT_CONNECT_SECONDS, $this->getRequestTimeout());
     }
 
     public function getRequestTimeout(): float
     {
-        return $this->timeoutSeconds ?? Settings::number('langfuse.timeout', 5.0, 0.1, 300.0);
+        return $this->timeoutSeconds ?? Settings::timeout();
     }
 
     /**

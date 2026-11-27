@@ -238,14 +238,11 @@ final readonly class Langfuse
     }
 
     /**
-     * Python's `create_score`: a score on a trace, an observation (with its trace id), a session or
-     * a dataset run. It is buffered and sent after the response or job, retried if Langfuse is
-     * briefly unavailable, and never throws. Sending the same `scoreId` again updates that score.
-     * Without an explicit `environment` it takes `langfuse.environment`. The comment and metadata
-     * are sent as given: neither the mask nor content capture applies to them, as in Python.
+     * Scores a trace, an observation (with its trace id), a session or a dataset run. Sent after
+     * the response or job; sending the same `scoreId` again updates the score.
      *
      * @param ScoreDataType|string|null $dataType NUMERIC and BOOLEAN take a number, the others a string
-     * @param mixed $metadata any JSON-serializable value
+     * @param mixed $metadata any JSON-serializable value, sent unmasked
      */
     public function createScore(
         string $name,
@@ -280,7 +277,7 @@ final readonly class Langfuse
     }
 
     /**
-     * Python's `score_current_span`: scores the current observation; a no-op with nothing current.
+     * Scores the current observation; a no-op with nothing current.
      *
      * @param mixed $metadata any JSON-serializable value
      */
@@ -305,8 +302,7 @@ final readonly class Langfuse
     }
 
     /**
-     * Python's `score_current_trace`: scores the current observation's trace; a no-op with nothing
-     * current.
+     * Scores the current observation's trace; a no-op with nothing current.
      *
      * @param mixed $metadata any JSON-serializable value
      */

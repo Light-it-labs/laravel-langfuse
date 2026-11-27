@@ -47,7 +47,7 @@ final class GetPromptRequest extends Request
      */
     public function getRequestTimeout(): float
     {
-        return $this->timeoutSeconds ?? Settings::number('langfuse.timeout', 5.0, 0.1, 300.0);
+        return $this->timeoutSeconds ?? Settings::timeout();
     }
 
     public function getConnectTimeout(): float

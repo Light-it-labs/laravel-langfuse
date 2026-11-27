@@ -5,21 +5,22 @@ declare(strict_types=1);
 namespace Lightit\Langfuse\Jobs;
 
 use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldBeEncrypted;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\Jobs\SyncJob;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\Log;
-use Lightit\Langfuse\Export\ExportPause;
-use Lightit\Langfuse\Export\HttpExporter;
+use Lightit\Langfuse\Export\ScoreBatchSender;
 
 /**
- * A batch of scores in queue mode. The Python SDK's consumer thread gives up after three tries; a
- * queue can wait out a longer outage, so a batch Langfuse could not take is released and tried
- * again later, and dropped with an error only once its attempts run out. It never fails the queue.
+ * A batch of scores in queue mode. Encrypted, because a score's comment and metadata are sent
+ * unmasked and would otherwise sit in the queue and in failed_jobs in clear text. A batch
+ * Langfuse could not take is released and tried again, then dropped with an error once its
+ * attempts run out; it never fails the queue.
  */
-class ExportScoresJob implements ShouldQueue
+class ExportScoresJob implements ShouldQueue, ShouldBeEncrypted
 {
     use Dispatchable;
     use InteractsWithQueue;
@@ -40,18 +41,16 @@ class ExportScoresJob implements ShouldQueue
     {
     }
 
-    public function handle(HttpExporter $exporter, ExportPause $pause): void
+    public function handle(ScoreBatchSender $sender): void
     {
-        // Inline on the sync connection there is no later attempt, so it is tried even while paused.
-        $inline = $this->job === null || $this->job instanceof SyncJob;
-
-        if (($inline || ! $pause->isPaused()) && $exporter->sendScores($this->scores)) {
+        if ($sender->sendScores($this->scores)) {
             return;
         }
 
         $attempt = $this->attempts();
 
-        if ($inline || $attempt >= $this->tries) {
+        // On the sync connection there is no later attempt to release to.
+        if ($this->job === null || $this->job instanceof SyncJob || $attempt >= $this->tries) {
             Log::error(sprintf('Langfuse could not take %d scores after %d attempt(s). Scores will be dropped.', count($this->scores), $attempt));
 
             return;

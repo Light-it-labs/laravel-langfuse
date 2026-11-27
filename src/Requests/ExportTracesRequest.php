@@ -67,7 +67,7 @@ final class ExportTracesRequest extends Request implements HasBody
      */
     public function getConnectTimeout(): float
     {
-        return min(2.0, $this->getRequestTimeout());
+        return min(LangfuseConnector::MAX_EXPORT_CONNECT_SECONDS, $this->getRequestTimeout());
     }
 
     /**
@@ -75,7 +75,7 @@ final class ExportTracesRequest extends Request implements HasBody
      */
     public function getRequestTimeout(): float
     {
-        return $this->timeoutSeconds ?? Settings::number('langfuse.timeout', 5.0, 0.1, 300.0);
+        return $this->timeoutSeconds ?? Settings::timeout();
     }
 
     /**

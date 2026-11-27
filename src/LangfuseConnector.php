@@ -28,6 +28,12 @@ final class LangfuseConnector extends Connector
     use AcceptsJson;
     use HasTimeout;
 
+    /**
+     * A Langfuse that doesn't accept an export's connection should fail fast; only a slow answer may
+     * take the whole timeout.
+     */
+    public const float MAX_EXPORT_CONNECT_SECONDS = 2.0;
+
     private const float INITIAL_RETRY_DELAY_SECONDS = 1.0;
 
     private const float MAX_RETRY_DELAY_SECONDS = 60.0;

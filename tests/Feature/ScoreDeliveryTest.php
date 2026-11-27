@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Lightit\Langfuse\Tests\Feature;
 
 use Illuminate\Contracts\Queue\Job as QueueJob;
+use Illuminate\Contracts\Queue\ShouldBeEncrypted;
 use Illuminate\Queue\Jobs\SyncJob;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Log;
@@ -13,6 +14,7 @@ use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Sleep;
 use Illuminate\Support\Str;
 use Lightit\Langfuse\Export\ExportPause;
+use Lightit\Langfuse\Export\Exporter;
 use Lightit\Langfuse\Export\HttpExporter;
 use Lightit\Langfuse\Export\QueueExporter;
 use Lightit\Langfuse\Export\ScoreBatches;
@@ -20,6 +22,8 @@ use Lightit\Langfuse\Export\ScoreExporter;
 use Lightit\Langfuse\Jobs\ExportScoresJob;
 use Lightit\Langfuse\Requests\CreateScoresRequest;
 use Lightit\Langfuse\Requests\ExportTracesRequest;
+use Lightit\Langfuse\Tests\Support\InMemoryExporter;
+use Lightit\Langfuse\Tracing\Masker;
 use Lightit\Langfuse\Tracing\Tracer;
 use Mockery;
 use Saloon\Exceptions\Request\FatalRequestException;
@@ -33,6 +37,21 @@ use Saloon\Http\Response;
  * scores ride the package's export lifecycle. The thread-only cases (pausing a consumer that holds
  * a carried-over score, waking a blocked thread, re-forking) have no PHP analogue.
  */
+
+final class RecordingExporter implements Exporter, ScoreExporter
+{
+    /** @var list<array<string, mixed>> */
+    public array $scores = [];
+
+    public function export(array $spans): void
+    {
+    }
+
+    public function exportScores(array $scores): void
+    {
+        $this->scores = [...$this->scores, ...$scores];
+    }
+}
 
 /**
  * @return array<string, mixed>
@@ -192,23 +211,23 @@ describe('the score consumer', function (): void {
         'timeout' => ['timed out'],
     ]);
 
-    it('waits up to 1 s, then up to 2 s, as backoff.expo with full jitter does', function (): void {
+    it('waits 2^n seconds with full jitter between tries, as backoff.expo does', function (): void {
         MockClient::global([CreateScoresRequest::class => MockResponse::make([], 503)]);
         Config::set('langfuse.timeout', 30);
+        mt_srand(7);
+        $first = mt_rand() / mt_getrandmax();
+        $second = mt_rand() / mt_getrandmax();
+        mt_srand(7);
 
         app(HttpExporter::class)->exportScores([queuedScore('a')]);
 
-        $waits = [];
-        Sleep::assertSlept(function ($duration) use (&$waits): bool {
-            $waits[] = $duration->totalMicroseconds / 1_000_000;
-
-            return true;
-        }, 2);
-        expect($waits[0])->toBeLessThanOrEqual(1.0)
-            ->and($waits[1])->toBeLessThanOrEqual(2.0);
+        Sleep::assertSequence([
+            Sleep::usleep((int) round($first * 1 * 1_000_000)),
+            Sleep::usleep((int) round($second * 2 * 1_000_000)),
+        ]);
     });
 
-    it('gives up after three tries, then pauses the export', function (): void {
+    it('gives up after three tries, without pausing span exports', function (): void {
         Log::spy();
         $mock = MockClient::global([CreateScoresRequest::class => MockResponse::make(['message' => 'unavailable'], 503)]);
 
@@ -217,7 +236,29 @@ describe('the score consumer', function (): void {
         $mock->assertSentCount(3);
         Log::shouldHaveReceived('error')->withArgs(fn (string $message): bool => str_contains($message, 'Failed to send 1 scores')
             && str_contains($message, 'Service Unavailable'))->once();
-        expect(app(ExportPause::class)->isPaused())->toBeTrue();
+        expect(app(ExportPause::class)->isPaused())->toBeFalse();
+    });
+
+    it('stops a flush at the first batch Langfuse cannot take, so an outage costs one timeout', function (): void {
+        Log::spy();
+        $mock = MockClient::global([CreateScoresRequest::class => MockResponse::make([], 503)]);
+        $scores = array_map(fn (int $i): array => queuedScore("s{$i}"), range(1, 31));
+
+        app(HttpExporter::class)->exportScores($scores);
+
+        $mock->assertSentCount(3);
+        expect(array_unique(array_map(count(...), sentScoreNames($mock))))->toBe([15]);
+        Log::shouldHaveReceived('error')->with('API error: Langfuse could not be reached; 16 more scores from this flush will be dropped.')->once();
+    });
+
+    it('reports an unexpected failure as worth another attempt, never throwing', function (): void {
+        Log::spy();
+        MockClient::global([CreateScoresRequest::class => function (): never {
+            throw new \LogicException('Unexpected.');
+        }]);
+
+        expect(app(HttpExporter::class)->sendScores([queuedScore('a')]))->toBeFalse();
+        Log::shouldHaveReceived('error')->withArgs(fn (string $message): bool => str_contains($message, 'Unexpected.'))->once();
     });
 
     it('does not retry a client error', function (int $status): void {
@@ -320,6 +361,36 @@ describe('the export lifecycle', function (): void {
         Log::shouldHaveReceived('warning')->with('Langfuse tracing failed.', ['reason' => 'The score exporter blew up.'])->once();
     });
 
+    it('sends scores to an app exporter bound in place of the package one when it takes scores', function (): void {
+        $mock = MockClient::global([CreateScoresRequest::class => accepted()]);
+        $recorder = new RecordingExporter();
+        app()->instance(Exporter::class, $recorder);
+        app()->forgetInstance(Tracer::class);
+
+        $tracer = app(Tracer::class);
+        $tracer->score(name: 'routed', value: 1, sessionId: 'session-1');
+        $tracer->flush();
+
+        expect(array_column($recorder->scores, 'name'))->toBe(['routed']);
+        $mock->assertNothingSent();
+    });
+
+    it('falls back to the configured transport when the app exporter takes only spans', function (): void {
+        app()->instance(Exporter::class, new InMemoryExporter());
+
+        expect(app(ScoreExporter::class))->toBeInstanceOf(HttpExporter::class);
+    });
+
+    it('lets a tracer built by hand send scores through its exporter', function (): void {
+        $recorder = new RecordingExporter();
+        $tracer = new Tracer($recorder, new Masker());
+
+        $tracer->score(name: 'by-hand', value: 1, sessionId: 'session-1');
+        $tracer->flush();
+
+        expect(array_column($recorder->scores, 'name'))->toBe(['by-hand']);
+    });
+
     it('drains inline once flush_at scores are buffered', function (): void {
         Config::set('langfuse.flush_at', 2);
         $mock = MockClient::global([CreateScoresRequest::class => accepted()]);
@@ -338,6 +409,8 @@ describe('queue mode', function (): void {
     beforeEach(function (): void {
         Config::set('langfuse.export', 'queue');
         Config::set('langfuse.queue', 'telemetry');
+        // ExportScoresJob is encrypted, which needs the app key every Laravel app has.
+        Config::set('app.key', 'base64:' . base64_encode(str_repeat('k', 32)));
     });
 
     it('hands each batch of scores to ExportScoresJob on langfuse.queue', function (): void {
@@ -375,18 +448,34 @@ describe('queue mode', function (): void {
         app()->call([$job, 'handle']);
     });
 
-    it('releases without trying while exports are paused', function (): void {
-        $mock = MockClient::global([CreateScoresRequest::class => accepted()]);
+    it('sends even while span exports are paused', function (): void {
+        $mock = MockClient::global([CreateScoresRequest::class => MockResponse::make(['message' => 'Accepted'], 202)]);
         app(ExportPause::class)->pause();
         $job = new ExportScoresJob([queuedScore('a')]);
         $queueJob = Mockery::mock(QueueJob::class);
-        $queueJob->shouldReceive('attempts')->andReturn(2);
-        $queueJob->shouldReceive('release')->once()->with(ExportScoresJob::RELEASE_DELAYS[1]);
+        $queueJob->shouldNotReceive('release');
         $job->setJob($queueJob);
 
         app()->call([$job, 'handle']);
 
-        $mock->assertNothingSent();
+        $mock->assertSentCount(1);
+    });
+
+    it('releases a batch that failed unexpectedly instead of dropping it', function (): void {
+        MockClient::global([CreateScoresRequest::class => function (): never {
+            throw new \LogicException('Unexpected.');
+        }]);
+        $job = new ExportScoresJob([queuedScore('a')]);
+        $queueJob = Mockery::mock(QueueJob::class);
+        $queueJob->shouldReceive('attempts')->andReturn(1);
+        $queueJob->shouldReceive('release')->once()->with(ExportScoresJob::RELEASE_DELAYS[0]);
+        $job->setJob($queueJob);
+
+        app()->call([$job, 'handle']);
+    });
+
+    it('is encrypted on the queue, since comments and metadata are sent unmasked', function (): void {
+        expect(new ExportScoresJob([]))->toBeInstanceOf(ShouldBeEncrypted::class);
     });
 
     it('drops the batch with an error once its attempts run out, without failing the job', function (): void {

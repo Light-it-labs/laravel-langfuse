@@ -16,6 +16,17 @@ final class Settings
 {
     private const int DEFAULT_SPAN_ATTRIBUTE_LIMIT = 128;
 
+    public const float DEFAULT_TIMEOUT_SECONDS = 5.0;
+
+    private const float MIN_TIMEOUT_SECONDS = 0.1;
+
+    private const float MAX_TIMEOUT_SECONDS = 300.0;
+
+    /**
+     * The Python SDK's default `flush_at`.
+     */
+    public const int DEFAULT_FLUSH_AT = 512;
+
     /** @var array<string, true> */
     private static array $warned = [];
 
@@ -55,6 +66,19 @@ final class Settings
         }
 
         return (float) $value;
+    }
+
+    /**
+     * Seconds per call to Langfuse, retries included.
+     */
+    public static function timeout(): float
+    {
+        return self::number('langfuse.timeout', self::DEFAULT_TIMEOUT_SECONDS, self::MIN_TIMEOUT_SECONDS, self::MAX_TIMEOUT_SECONDS);
+    }
+
+    public static function flushAt(): float
+    {
+        return self::number('langfuse.flush_at', self::DEFAULT_FLUSH_AT, 1);
     }
 
     /**

@@ -40,7 +40,7 @@ final class UpdatePromptVersionRequest extends Request implements HasBody
 
     public function getRequestTimeout(): float
     {
-        return Settings::number('langfuse.timeout', 5.0, 0.1, 300.0);
+        return Settings::timeout();
     }
 
     /**

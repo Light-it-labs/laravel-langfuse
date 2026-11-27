@@ -421,10 +421,10 @@ final class Observation
     }
 
     /**
-     * Python's `span.score`: scores this observation, in its trace and its environment (a
-     * propagated one, else `langfuse.environment`). Works before and after the observation ends.
+     * Scores this observation, in its environment (a propagated one, else `langfuse.environment`).
+     * Unlike `createScore`, Python puts `timestamp` before `metadata` here.
      *
-     * @param mixed $metadata any value; sent as given, without the mask
+     * @param mixed $metadata any JSON-serializable value, sent unmasked
      */
     public function score(
         string $name,
@@ -440,10 +440,9 @@ final class Observation
     }
 
     /**
-     * Python's `span.score_trace`: scores the whole trace this observation belongs to, in the
-     * observation's environment.
+     * Scores the whole trace this observation belongs to, in the observation's environment.
      *
-     * @param mixed $metadata any value; sent as given, without the mask
+     * @param mixed $metadata any JSON-serializable value, sent unmasked
      */
     public function scoreTrace(
         string $name,
@@ -458,9 +457,6 @@ final class Observation
         $this->createScore($name, $value, null, $scoreId, $dataType, $comment, $configId, $timestamp, $metadata);
     }
 
-    /**
-     * Python resolves a span's environment when it starts: the propagated one, else the client's.
-     */
     public function environment(): string|null
     {
         return $this->propagated->environment ?? Settings::environment();
