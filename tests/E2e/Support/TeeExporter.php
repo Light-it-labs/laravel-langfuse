@@ -6,13 +6,14 @@ namespace Lightit\Langfuse\Tests\E2e\Support;
 
 use Lightit\Langfuse\Export\Exporter;
 use Lightit\Langfuse\Export\HttpExporter;
+use Lightit\Langfuse\Export\ScoreExporter;
 use Lightit\Langfuse\Testing\LangfuseFake;
 
 /**
- * Hands every batch to both the fake and the real export, so one run yields the fake's decoded
- * shape and the read-back for the very same observations.
+ * Hands every batch, of observations or of scores, to both the fake and the real export, so one run
+ * yields the fake's decoded shape and the read-back for the very same data.
  */
-final readonly class TeeExporter implements Exporter
+final readonly class TeeExporter implements Exporter, ScoreExporter
 {
     public function __construct(
         private LangfuseFake $fake,
@@ -24,5 +25,11 @@ final readonly class TeeExporter implements Exporter
     {
         $this->fake->export($spans);
         $this->http->export($spans);
+    }
+
+    public function exportScores(array $scores): void
+    {
+        $this->fake->exportScores($scores);
+        $this->http->exportScores($scores);
     }
 }

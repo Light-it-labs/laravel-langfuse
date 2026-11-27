@@ -98,6 +98,64 @@ final readonly class LangfuseApi
     }
 
     /**
+     * Scores read back from `/api/public/v3/scores`, as the Python SDK's `wait_for_scores` polls
+     * them, until at least `$expected` match and `$ready` (if given) accepts them. Without the
+     * `details` field group the endpoint leaves out the comment and metadata.
+     *
+     * @param array<string, string> $filter e.g. `['traceId' => ...]` or `['sessionId' => ...]`
+     * @param (\Closure(list<array<string, mixed>>): bool)|null $ready
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function scores(array $filter, int $expected, \Closure|null $ready = null): array
+    {
+        $deadline = microtime(true) + $this->timeoutSeconds;
+
+        while (true) {
+            $body = self::decode($this->client()->get('/api/public/v3/scores', [
+                ...$filter,
+                'fields' => 'core,details,subject',
+                'limit' => 100,
+            ])->throw()->body());
+            $rows = array_values($body['data'] ?? []);
+
+            if (count($rows) >= $expected && ($ready === null || $ready($rows))) {
+                return $rows;
+            }
+
+            if (microtime(true) > $deadline) {
+                throw new RuntimeException(sprintf('Read back %d of %d scores for %s within %.0f s.', count($rows), $expected, json_encode($filter), $this->timeoutSeconds));
+            }
+
+            usleep((int) ($this->intervalSeconds * 1_000_000));
+        }
+    }
+
+    /**
+     * A v3 score row in `RecordedScore::toArray()`'s shape: server bookkeeping dropped, the
+     * timestamp at millisecond precision.
+     *
+     * @param array<string, mixed> $row
+     *
+     * @return array<string, mixed>
+     */
+    public static function normaliseScore(array $row): array
+    {
+        return [
+            'id' => $row['id'],
+            'name' => $row['name'],
+            'value' => $row['value'],
+            'dataType' => $row['dataType'],
+            'comment' => $row['comment'] ?? null,
+            'configId' => $row['configId'] ?? null,
+            'metadata' => $row['metadata'] ?? [],
+            'environment' => $row['environment'],
+            'subject' => $row['subject'],
+            'timestamp' => self::milliseconds($row['timestamp']),
+        ];
+    }
+
+    /**
      * Creates a new version of a synthetic text prompt and returns what links to it.
      *
      * @return array{name: string, version: int}

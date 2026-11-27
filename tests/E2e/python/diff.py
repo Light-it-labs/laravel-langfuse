@@ -1,6 +1,6 @@
-"""Reads both runs of every scenario back from /api/public/v2/observations, normalises them the way
-tests/support/utils.py in langfuse-python does (plus ids, timestamps and SDK identity), and diffs
-them field by field per tree path.
+"""Reads both runs of every scenario back from /api/public/v2/observations (and its scores from
+/api/public/v3/scores), normalises them the way tests/support/utils.py in langfuse-python does
+(plus ids, timestamps and SDK identity), and diffs them field by field per tree path.
 
     python diff.py python.json php.json [--json report.json]
 
@@ -41,6 +41,9 @@ BLANKABLE = {
 }
 SERVER_METADATA = ("scope.", "resourceAttributes.", "attributes.")
 COST_FIELDS = {"inputCost", "outputCost", "totalCost", "costDetails"}
+# v3 leaves out the comment and metadata unless asked for "details".
+SCORE_FIELDS = "core,details,subject"
+SCORE_DROPPED = {"id", "projectId", "timestamp", "createdAt", "updatedAt"}
 
 
 def env(name, default):
@@ -89,6 +92,27 @@ def fetch(trace_id):
     return sorted(latest.values(), key=lambda row: row["startTime"]), repaired
 
 
+def get(path, query):
+    request = urllib.request.Request(
+        f"{HOST}{path}?{urllib.parse.urlencode(query)}",
+        headers={"Authorization": f"Basic {AUTH}", "Accept": "application/json"},
+    )
+    with urllib.request.urlopen(request, timeout=10) as response:
+        return lenient_json(response.read().decode())[0]
+
+
+def read_back_scores(trace_id, expected):
+    """Polls, as wait_for_scores does, until the trace's scores are all in."""
+    deadline = time.monotonic() + TIMEOUT
+    while True:
+        rows = get("/api/public/v3/scores", {"traceId": trace_id, "fields": SCORE_FIELDS, "limit": 100}).get("data", [])
+        if len(rows) >= expected:
+            return rows
+        if time.monotonic() > deadline:
+            raise TimeoutError(f"trace {trace_id}: {len(rows)} of {expected} scores after {TIMEOUT:.0f} s")
+        time.sleep(INTERVAL)
+
+
 def read_back(trace_id, expected):
     deadline = time.monotonic() + TIMEOUT
     while True:
@@ -103,6 +127,10 @@ def read_back(trace_id, expected):
 
 def count_nodes(node):
     return 1 + sum(count_nodes(child) for child in node.get("children", []))
+
+
+def count_scores(node):
+    return len(node.get("scores", [])) + sum(count_scores(child) for child in node.get("children", []))
 
 
 def parse_io(value):
@@ -155,7 +183,24 @@ def normalise(rows):
         if isinstance(clean.get("tags"), list):
             clean["tags"] = sorted(clean["tags"])
         normalised[paths[row["id"]]] = clean
-    return normalised, attribute_copies
+    return normalised, attribute_copies, paths
+
+
+def normalise_scores(rows, paths):
+    """Scores keyed by name, e.g. 'score:accuracy', with the scored observation as its tree path."""
+    normalised = {}
+    for row in sorted(rows, key=lambda r: r["name"]):
+        clean = {key: value for key, value in row.items() if key not in SCORE_DROPPED}
+        subject = row.get("subject") or {}
+        clean["subject"] = {
+            "kind": subject.get("kind"),
+            "observation": paths.get(subject.get("id")) if subject.get("kind") == "observation" else None,
+        }
+        key, index = f"score:{row['name']}", 1
+        while key in normalised:
+            key, index = f"score:{row['name']}#{index}", index + 1
+        normalised[key] = clean
+    return normalised
 
 
 def close(a, b):
@@ -219,10 +264,16 @@ def main():
         expected = count_nodes(scenario["root"])
         python_rows, python_repaired = read_back(python_ids[name], expected)
         php_rows, php_repaired = read_back(php_ids[name], expected)
-        python, python_copies = normalise(python_rows)
-        php, php_copies = normalise(php_rows)
+        python, python_copies, python_paths = normalise(python_rows)
+        php, php_copies, php_paths = normalise(php_rows)
 
         differences = compare(python, php)
+        scores = count_scores(scenario["root"])
+        if scores:
+            differences += compare(
+                normalise_scores(read_back_scores(python_ids[name], scores), python_paths),
+                normalise_scores(read_back_scores(php_ids[name], scores), php_paths),
+            )
         for difference in differences:
             difference["known"] = is_known(name, difference, known)
             unexpected += difference["known"] is None

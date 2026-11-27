@@ -92,9 +92,44 @@ final readonly class ScenarioRunner
                 metadata: $propagate['metadata'] ?? [],
                 version: $propagate['version'] ?? null,
                 traceName: $propagate['trace_name'] ?? null,
+                environment: $propagate['environment'] ?? null,
             ),
             fn (): string => $this->node($scenario['root'], $placement)->traceId,
         );
+    }
+
+    /**
+     * `"trace": true` scores the whole trace, as `span.score_trace` does; otherwise the observation.
+     *
+     * @param array<string, mixed> $score
+     */
+    private function score(Observation $observation, array $score): void
+    {
+        $arguments = [
+            'name' => $score['name'],
+            'value' => $score['value'],
+            'dataType' => $score['data_type'] ?? null,
+            'comment' => $score['comment'] ?? null,
+            'metadata' => $score['metadata'] ?? null,
+        ];
+
+        ($score['trace'] ?? false) === true
+            ? $observation->scoreTrace(...$arguments)
+            : $observation->score(...$arguments);
+    }
+
+    /**
+     * The scores a scenario creates.
+     *
+     * @param array<string, mixed> $scenario
+     */
+    public static function scoreCount(array $scenario): int
+    {
+        $count = static function (array $node) use (&$count): int {
+            return count($node['scores'] ?? []) + array_sum(array_map($count, $node['children'] ?? []));
+        };
+
+        return $count($scenario['root']);
     }
 
     /**
@@ -145,6 +180,10 @@ final readonly class ScenarioRunner
 
         if (isset($node['error'])) {
             $observation->fail(new RuntimeException($node['error']));
+        }
+
+        foreach ($node['scores'] ?? [] as $score) {
+            $this->score($observation, $score);
         }
 
         usleep(1_000);

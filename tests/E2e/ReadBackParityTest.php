@@ -7,17 +7,20 @@ namespace Lightit\Langfuse\Tests\E2e;
 use Illuminate\Support\Facades\Config;
 use Lightit\Langfuse\Export\Exporter;
 use Lightit\Langfuse\Export\HttpExporter;
+use Lightit\Langfuse\Export\ScoreExporter;
 use Lightit\Langfuse\Testing\LangfuseFake;
 use Lightit\Langfuse\Testing\RecordedObservation;
+use Lightit\Langfuse\Testing\RecordedScore;
 use Lightit\Langfuse\Tests\E2e\Support\LangfuseApi;
 use Lightit\Langfuse\Tests\E2e\Support\ScenarioRunner;
 use Lightit\Langfuse\Tests\E2e\Support\TeeExporter;
 use Lightit\Langfuse\Tracing\Tracer;
 
 /**
- * F6: the fake's decoded shape must match what Langfuse reads back for the same observations, so
- * the fake can't drift from the server it stands in for. Each scenario goes through the real tracer
- * and HTTP export once, and both sides are compared observation by observation.
+ * F6: the fake's decoded shape must match what Langfuse reads back for the same observations and
+ * scores, so the fake can't drift from the server it stands in for. Each scenario goes through the
+ * real tracer and HTTP export once, and both sides are compared observation by observation and
+ * score by score.
  */
 
 /**
@@ -108,7 +111,9 @@ beforeEach(function (): void {
     Config::set('langfuse.flush_at', 10_000);
 
     $this->fake = LangfuseFake::install();
-    app()->instance(Exporter::class, new TeeExporter($this->fake, app(HttpExporter::class)));
+    $tee = new TeeExporter($this->fake, app(HttpExporter::class));
+    app()->instance(Exporter::class, $tee);
+    app()->instance(ScoreExporter::class, $tee);
     // A new unit of work: the tracer and the scoped listener that holds it start fresh together.
     app()->forgetScopedInstances();
 
@@ -142,6 +147,29 @@ it('decodes each scenario exactly as Langfuse reads it back', function (string $
 
     foreach ($fake as $id => $recorded) {
         expect($readBack[$id])->toBe($recorded, "Observation {$recorded['name']} ({$id}) differs from its read-back.");
+    }
+
+    $expectedScores = ScenarioRunner::scoreCount(ScenarioRunner::scenario($scenario));
+
+    if ($expectedScores === 0) {
+        return;
+    }
+
+    $traceId = $this->rows->first()['traceId'];
+    $fakeScores = $this->fake->scores(fn (RecordedScore $score): bool => $score->traceId === $traceId)
+        ->mapWithKeys(fn (RecordedScore $score): array => [$score->id => sortedKeys($score->toArray())])
+        ->all();
+    $readBackScores = [];
+
+    foreach ($this->api->scores(['traceId' => $traceId], $expectedScores) as $row) {
+        $readBackScores[$row['id']] = sortedKeys(LangfuseApi::normaliseScore($row));
+    }
+
+    expect($fakeScores)->toHaveCount($expectedScores)
+        ->and(array_keys($readBackScores))->toEqualCanonicalizing(array_keys($fakeScores));
+
+    foreach ($fakeScores as $id => $recorded) {
+        expect($readBackScores[$id])->toBe($recorded, "Score {$recorded['name']} ({$id}) differs from its read-back.");
     }
 })->with(array_column(ScenarioRunner::scenarios(), 'name'));
 

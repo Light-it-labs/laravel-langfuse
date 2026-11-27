@@ -193,6 +193,37 @@
                     }
                 ]
             }
+        },
+        {
+            "name": "scores",
+            "propagate": {"environment": "e2e-scores"},
+            "root": {
+                "type": "span",
+                "name": "graded-reply",
+                "input": "Where is order [ORDER-2]?",
+                "output": "It ships today.",
+                "scores": [
+                    {"name": "helpfulness", "value": 0.75, "comment": "Synthetic grader comment.", "metadata": {"grader": "rubric-v1", "nested": {"steps": [1, 2]}}, "trace": true},
+                    {"name": "resolved", "value": true, "data_type": "BOOLEAN", "trace": true},
+                    {"name": "tone", "value": "friendly"},
+                    {"name": "rating", "value": 4, "data_type": "NUMERIC"},
+                    {"name": "feedback", "value": "Synthetic free-text feedback.", "data_type": "TEXT", "metadata": "plain"}
+                ],
+                "children": [
+                    {
+                        "type": "generation",
+                        "name": "answer",
+                        "model": "gpt-4o",
+                        "output": "It ships today.",
+                        "usage_details": {"input": 10, "output": 5},
+                        "scores": [
+                            {"name": "accuracy", "value": 0.9, "data_type": "NUMERIC", "comment": "Synthetic check."},
+                            {"name": "label", "value": "correct", "data_type": "CATEGORICAL", "metadata": ["a", 1]},
+                            {"name": "corrected-answer", "value": "It ships tomorrow.", "data_type": "CORRECTION"}
+                        ]
+                    }
+                ]
+            }
         }
     ]
 }

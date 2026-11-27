@@ -1,5 +1,5 @@
-"""Replays tests/E2e/scenarios.json through the Python SDK (langfuse==5.0.2), the same way
-tests/E2e/Support/ScenarioRunner.php replays it through this package, and prints
+"""Replays tests/E2e/scenarios.json, scores included, through the Python SDK (langfuse==5.0.2),
+the same way tests/E2e/Support/ScenarioRunner.php replays it through this package, and prints
 {"prompt": {...}, "traces": {scenario: trace_id}} as JSON.
 
 Run it through parity.sh, which pins the SDK in a throwaway environment.
@@ -53,6 +53,17 @@ def node(langfuse, spec, prompt, trace_context=None):
         # The PHP side's Observation::fail(): ERROR with the exception's message.
         if "error" in spec:
             observation.update(level="ERROR", status_message=spec["error"])
+
+        # "trace": true scores the whole trace (span.score_trace), otherwise the observation.
+        for score in spec.get("scores", []):
+            method = observation.score_trace if score.get("trace") else observation.score
+            method(
+                name=score["name"],
+                value=score["value"],
+                data_type=score.get("data_type"),
+                comment=score.get("comment"),
+                metadata=score.get("metadata"),
+            )
 
         time.sleep(0.001)
 
