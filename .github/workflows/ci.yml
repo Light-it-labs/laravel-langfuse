@@ -12,7 +12,12 @@ jobs:
       fail-fast: false
       matrix:
         php: ['8.4', '8.5']
-    name: PHP ${{ matrix.php }}
+        dependencies: [highest]
+        include:
+          # laravel/ai ^1.2 lets apps install anything from 1.2.0 up, so both ends are tested.
+          - php: '8.4'
+            dependencies: lowest
+    name: PHP ${{ matrix.php }} (${{ matrix.dependencies }})
     steps:
       - uses: actions/checkout@v4
 
@@ -22,10 +27,13 @@ jobs:
           coverage: none
 
       - name: Install dependencies
-        run: composer update --no-interaction --no-progress --prefer-dist
+        run: composer update --no-interaction --no-progress --prefer-dist ${{ matrix.dependencies == 'lowest' && '--prefer-lowest' || '' }}
 
       - name: Pest
         run: vendor/bin/pest
 
+      # The lowest PHPStan stubs disagree with today's about built-ins (random_bytes), so the
+      # analysis runs against the versions apps install now.
       - name: PHPStan
+        if: matrix.dependencies == 'highest'
         run: vendor/bin/phpstan analyse --no-progress --memory-limit=1G
