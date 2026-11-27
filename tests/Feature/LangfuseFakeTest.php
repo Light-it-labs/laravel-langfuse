@@ -109,7 +109,7 @@ describe('recording', function (): void {
                 'input' => [['role' => 'user', 'content' => 'Where is my order?']],
                 'output' => 'In transit.',
                 // Nested maps read back flattened to dotted keys, as Langfuse stores the Python SDK's.
-                'metadata' => ['step' => 0, 'nested.a.b' => 1, 'list' => [1, 2], 'nothing' => [], 'code' => '5', 'feature' => 'inbox'],
+                'metadata' => ['step' => 0, 'nested.a.b' => 1, 'list' => [1, 2], 'nothing' => [], 'code' => 5, 'feature' => 'inbox'],
                 'model' => 'gpt-4o',
                 'modelParameters' => ['temperature' => 0.2, 'stop' => '["END"]', 'stream' => 'true'],
                 'usageDetails' => ['input' => 812, 'output' => 64, 'total' => 876],
@@ -125,6 +125,27 @@ describe('recording', function (): void {
             ])
             ->and($recorded->type)->toBe(ObservationType::Generation)
             ->and($recorded->endTime->greaterThanOrEqualTo($recorded->startTime))->toBeTrue();
+    });
+
+    it('reads a metadata string that is itself JSON back decoded, as Langfuse 4.66+ stores it', function (): void {
+        $fake = LangfuseFake::install();
+
+        fakedTracer()->startObservation('lookup', metadata: [
+            'code' => '5',
+            'flag' => 'true',
+            'json' => '{"a":1}',
+            'text' => 'hello',
+            'path' => 'C:\\Users\\file.txt',
+        ])->end();
+
+        $metadata = $fake->observations()->sole()->metadata;
+
+        expect($metadata['code'])->toBe(5)
+            ->and($metadata['flag'])->toBeTrue()
+            ->and($metadata['json'])->toBe(['a' => 1])
+            ->and(array_keys($metadata))->not->toContain('json.a')
+            ->and($metadata['text'])->toBe('hello')
+            ->and($metadata['path'])->toBe('C:\\Users\\file.txt');
     });
 
     it('groups observations into traces with a root and a derived name', function (): void {

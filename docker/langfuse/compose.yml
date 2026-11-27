@@ -44,14 +44,14 @@ x-depends-on: &depends-on
 
 services:
   langfuse-worker:
-    image: docker.langfuse.com/langfuse/langfuse-worker:4.59.0
+    image: docker.langfuse.com/langfuse/langfuse-worker:4.88.0
     restart: unless-stopped
     depends_on: *depends-on
     environment:
       <<: *langfuse-env
 
   langfuse-web:
-    image: docker.langfuse.com/langfuse/langfuse:4.59.0
+    image: docker.langfuse.com/langfuse/langfuse:4.88.0
     restart: unless-stopped
     depends_on: *depends-on
     ports:

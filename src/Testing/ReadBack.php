@@ -7,13 +7,15 @@ namespace Lightit\Langfuse\Testing;
 use stdClass;
 
 /**
- * How Langfuse 4.59.0 stores what a span sends, as `/api/public/v2/observations` reads it back.
+ * How Langfuse 4.88.0 stores what a span sends, as `/api/public/v2/observations` reads it back.
  * Verified against `docker/langfuse`; the E2e suite keeps these rules honest.
  *
  * @internal
  */
 final readonly class ReadBack
 {
+    private const int MAX_SAFE_INTEGER = 2 ** 53 - 1;
+
     /**
      * Input and output are stored as sent and read back as strings. Like the Python SDK's test
      * helpers, only a value that starts with `{` or `[` is parsed back into structure.
@@ -41,6 +43,10 @@ final readonly class ReadBack
      * nested maps flattened to dotted keys with a null leaf read back as an empty string, and a
      * trace key winning over an observation key of the same name.
      *
+     * Since Langfuse 4.66 a value that decodes to a string which is itself JSON (`"42"`, `"true"`,
+     * `'{"a":1}'`) is stored bare, so it reads back decoded a second time, as a leaf
+     * (langfuse/langfuse#19076).
+     *
      * @param array<string, string> $observationMetadata the raw JSON of each observation metadata key
      * @param array<string, string> $traceMetadata the raw JSON of each trace metadata key
      *
@@ -52,10 +58,29 @@ final readonly class ReadBack
 
         foreach ([...$observationMetadata, ...$traceMetadata] as $key => $json) {
             $decoded = json_decode($json);
-            $stored[$key] = json_last_error() === JSON_ERROR_NONE ? $decoded : $json;
+            $stored[$key] = json_last_error() === JSON_ERROR_NONE ? self::bare($decoded) : $json;
         }
 
         return self::flatten($stored);
+    }
+
+    /**
+     * A string that is itself JSON, decoded the way Langfuse stores it (as a leaf, never flattened).
+     * An integer past JavaScript's safe range stays a string, as the encoder sent it to keep it exact.
+     */
+    private static function bare(mixed $value): mixed
+    {
+        if (! is_string($value)) {
+            return $value;
+        }
+
+        if (preg_match('/^-?\d+$/', $value) === 1 && abs((float) $value) > self::MAX_SAFE_INTEGER) {
+            return $value;
+        }
+
+        $decoded = json_decode($value, true);
+
+        return json_last_error() === JSON_ERROR_NONE ? $decoded : $value;
     }
 
     /**

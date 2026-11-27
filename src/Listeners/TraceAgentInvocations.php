@@ -415,10 +415,13 @@ final class TraceAgentInvocations
         $capture = $this->tracer->capturesContent();
         $streamed = $event instanceof StreamingAgent;
 
+        $parent = $this->parentFor($event->invocationId, $prompt);
+        $parentRun = $this->runHolding($parent);
+
         $observation = $this->tracer->startObservation(
             name: class_basename($agent),
             as: ObservationType::Agent,
-            parent: $this->parentFor($event->invocationId, $prompt),
+            parent: $parent,
             input: $capture && $prompt->prompt !== '' ? $prompt->prompt : null,
             metadata: [
                 'agent' => $agent::class,
@@ -435,7 +438,13 @@ final class TraceAgentInvocations
             $awaitsSessionId = false;
         } elseif ($sessionId !== null) {
             $observation->propagate(PropagatedAttributes::make(sessionId: $sessionId));
+        } elseif ($parentRun !== null) {
+            $this->inheritRunSession($parentRun, $observation);
         }
+
+        // Without a session of its own, a run nested in one that learns its id only at the end
+        // waits for that id too.
+        $awaitsParent = $observation->propagated->sessionId === null && $parentRun?->awaitsSessionId === true;
 
         // A stream is iterated by the caller between chunks, and may be abandoned midway, so it is
         // never made current: its tools still are, which is where nested work starts.
@@ -443,7 +452,31 @@ final class TraceAgentInvocations
             $this->tracer->activate($observation);
         }
 
-        return new AgentRun($observation, streamed: $streamed, awaitsSessionId: $awaitsSessionId && $observation->recording);
+        return new AgentRun(
+            $observation,
+            streamed: $streamed,
+            awaitsSessionId: ($awaitsSessionId || $awaitsParent) && $observation->recording,
+            awaitsConversation: $awaitsSessionId && $observation->recording,
+            parent: $awaitsParent ? $parentRun : null,
+        );
+    }
+
+    /**
+     * The open run an observation belongs to: the run itself, or one of its open tools.
+     */
+    private function runHolding(Observation|null $observation): AgentRun|null
+    {
+        if ($observation === null) {
+            return null;
+        }
+
+        foreach ($this->runs as $run) {
+            if ($run->observation === $observation || in_array($observation, $run->tools, true)) {
+                return $run;
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -564,7 +597,7 @@ final class TraceAgentInvocations
             $this->tracer->deactivate($run->observation);
         }
 
-        $run->end($run->awaitsSessionId ? $conversationId : null);
+        $run->end($run->awaitsConversation ? $conversationId : null);
     }
 
     private function guard(Closure $handler): void
