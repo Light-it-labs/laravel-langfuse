@@ -183,7 +183,7 @@ final class LangfuseFake implements Exporter
     }
 
     /**
-     * The PHI guard: passes when no observation carries input, output or messages.
+     * The content guard: passes when no observation carries input, output or messages.
      */
     public function assertNoContentSent(): self
     {

@@ -505,7 +505,7 @@ final class TraceAgentInvocations
     }
 
     /**
-     * W8: laravel/ai's conversation id becomes the session id when nothing was propagated. A
+     * laravel/ai's conversation id becomes the session id when nothing was propagated. A
      * continued conversation knows it before the run starts; a new one gets it only from the
      * response, so the run's children wait for it.
      *

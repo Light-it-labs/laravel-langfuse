@@ -1,6 +1,6 @@
 # Langfuse tracing for laravel/ai
 
-Sends what `laravel/ai` does to Langfuse, so every Light-it product can inspect, debug and cost its LLM calls the way a Python team would with the official Langfuse SDK.
+Sends what `laravel/ai` does to Langfuse, so a Laravel app can inspect, debug and cost its LLM calls the way a Python app would with the official Langfuse SDK.
 
 ## Language
 
@@ -33,13 +33,13 @@ The prompts, completions and schemas that pass through a generation, as opposed 
 _Avoid_: Payload, data
 
 **Content capture**:
-Whether content is sent to Langfuse at all; off unless a project opts in.
+Whether content is sent to Langfuse at all; on by default, as in the Python SDK, and switched off where content must stay in the app.
 _Avoid_: Logging prompts
 
 **Masking**:
 Rewriting content before it leaves the application, so that captured content can still exclude what must not be sent.
 _Avoid_: Redaction, scrubbing
 
-**Pilot**:
-A throwaway Laravel app wired to a local Langfuse, used to prove the package end to end before a real product adopts it.
-_Avoid_: Sandbox, demo app
+**Local Langfuse**:
+The Langfuse in `docker/langfuse`, which the e2e suite and the Python parity check run against.
+_Avoid_: Sandbox, pilot

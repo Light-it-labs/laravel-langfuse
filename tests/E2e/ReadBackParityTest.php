@@ -15,7 +15,7 @@ use Lightit\Langfuse\Tests\E2e\Support\TeeExporter;
 use Lightit\Langfuse\Tracing\Tracer;
 
 /**
- * F6: the fake's decoded shape must match what Langfuse reads back for the same observations, so
+ * The fake's decoded shape must match what Langfuse reads back for the same observations, so
  * the fake can't drift from the server it stands in for. Each scenario goes through the real tracer
  * and HTTP export once, and both sides are compared observation by observation.
  */

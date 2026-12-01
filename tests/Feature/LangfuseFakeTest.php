@@ -55,7 +55,7 @@ describe('installing', function (): void {
         $fake = LangfuseFake::install();
         fakedTracer()->startObservation('root', input: 'hello')->end();
 
-        expect(Config::boolean('langfuse.capture_content'))->toBeFalse();
+        expect(Config::boolean('langfuse.capture_content'))->toBeTrue();
         $fake->assertNothingTraced();
     });
 });
@@ -217,7 +217,7 @@ describe('assertions', function (): void {
             ->assertObservationCount(0, ObservationType::Generation);
     });
 
-    it('passes the PHI guard when nothing carries content, and fails it when something does', function (): void {
+    it('passes the content guard when nothing carries content, and fails it when something does', function (): void {
         $this->fake->assertNoContentSent();
 
         fakedTracer()->startObservation('leaky', metadata: ['request' => ['messages' => ['[REDACTED]']]])->end();
