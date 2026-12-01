@@ -31,9 +31,9 @@ return [
     // Numeric settings are read leniently: a value that isn't a number in range falls back to its
     // default with a warning, rather than being cast ("abc" would otherwise sample nothing).
     'sample_rate' => env('LANGFUSE_SAMPLE_RATE', 1.0),
-    // Prompts and completions can carry PHI, so sending them is opt-in per project; off still
-    // traces structure, timings, tokens, cost and errors.
-    'capture_content' => (bool) env('LANGFUSE_CAPTURE_CONTENT', false),
+    // On by default, as in the Python SDK. Turn it off when prompts or completions can carry
+    // personal or regulated data: traces then keep their structure, timings, tokens, cost and errors.
+    'capture_content' => env('LANGFUSE_CAPTURE_CONTENT', true),
     // An invokable class run over every observation's input, output and metadata before it is
     // recorded; Langfuse::mask() registers a closure instead.
     'mask' => null,

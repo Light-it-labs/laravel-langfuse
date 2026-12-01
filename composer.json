@@ -1,8 +1,29 @@
 {
     "name": "lightit/laravel-langfuse",
-    "description": "Langfuse tracing and prompt management for laravel/ai, exported over OTLP.",
+    "description": "Langfuse tracing and prompt management for Laravel and laravel/ai, matching the official Langfuse Python SDK.",
+    "keywords": [
+        "laravel",
+        "langfuse",
+        "laravel-ai",
+        "llm",
+        "observability",
+        "tracing",
+        "opentelemetry",
+        "prompt-management"
+    ],
+    "homepage": "https://github.com/Light-it-labs/laravel-langfuse",
     "type": "library",
-    "license": "proprietary",
+    "license": "MIT",
+    "authors": [
+        {
+            "name": "Light-it",
+            "homepage": "https://lightit.io"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/Light-it-labs/laravel-langfuse/issues",
+        "source": "https://github.com/Light-it-labs/laravel-langfuse"
+    },
     "require": {
         "php": "^8.4",
         "illuminate/support": "^13.0",

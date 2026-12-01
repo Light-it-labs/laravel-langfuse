@@ -35,7 +35,7 @@ final class AgentRun
 
     /**
      * Children that already finished, held open so a session id known only at the end of the run
-     * can still be stamped on them (W8).
+     * can still be stamped on them.
      *
      * @var list<array{0: Observation, 1: OtelTimestamp}>
      */

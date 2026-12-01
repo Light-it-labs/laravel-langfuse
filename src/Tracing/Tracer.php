@@ -125,12 +125,12 @@ final class Tracer
 
     /**
      * Whether automatically captured content (agent messages, a wrapper's return value) is recorded.
-     * Off by default because prompts can carry PHI; values a developer passes explicitly are always
-     * recorded, as in the Python SDK.
+     * On by default, as in the Python SDK; values a developer passes explicitly are always recorded,
+     * also as in the Python SDK.
      */
     public function capturesContent(): bool
     {
-        return Settings::flag('langfuse.capture_content', false);
+        return Settings::flag('langfuse.capture_content', true);
     }
 
     /**
