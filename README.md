@@ -145,6 +145,7 @@ Settings are read the same way the Python SDK reads them, from the same environm
 | `LANGFUSE_DEBUG` | `false` | Logs span names, ids and export status, never content |
 | `LANGFUSE_EXPORT` | `deferred` | `deferred` sends after the response or job; `queue` hands batches to a job |
 | `LANGFUSE_EXPORT_PAUSE_SECONDS` | `30` | After a failed export, skip exports this long |
+| `LANGFUSE_CA_CERT` | | A private CA to trust, as PEM content or a file path. Set, only this CA is trusted for requests to Langfuse |
 | `OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES` | | As OpenTelemetry reads them |
 
 ## Testing your app
@@ -173,6 +174,7 @@ Each of these comes from something PHP or Laravel can't do the Python way:
 - The prompt cache is Laravel's cache, shared across processes, where Python keeps one per process.
 - An invalid setting logs a warning and falls back to its default; Python raises at start-up.
 - Spans travel as OTLP/JSON instead of protobuf.
+- `LANGFUSE_CA_CERT` has no Python counterpart, where `httpx` takes a custom client instead; an env var reaches PHP-FPM and queue workers alike.
 
 To Langfuse, the package presents itself as the Python SDK 5.0.2 (scope `langfuse-sdk`), so Langfuse processes its spans and metadata exactly as it processes Python's.
 

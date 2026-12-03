@@ -4,6 +4,10 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- `LANGFUSE_CA_CERT` (`ca_cert`): trust a private CA for a self-hosted Langfuse, given as PEM content or a file path.
+
 ### Changed
 
 - **Breaking:** content capture is now on by default, as in the Python SDK. Set `LANGFUSE_CAPTURE_CONTENT=false` to keep automatically captured inputs and outputs in the app, as 1.x did by default.

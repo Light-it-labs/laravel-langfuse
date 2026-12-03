@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Lightit\Langfuse;
 
 use Illuminate\Support\Sleep;
+use Lightit\Langfuse\Support\CaBundle;
 use Lightit\Langfuse\Support\Settings;
 use Saloon\Contracts\Authenticator;
 use Saloon\Exceptions\Request\FatalRequestException;
@@ -80,6 +81,16 @@ final class LangfuseConnector extends Connector
     protected function defaultHeaders(): array
     {
         return self::withAdditionalHeaders([]);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    protected function defaultConfig(): array
+    {
+        $caBundle = CaBundle::path();
+
+        return $caBundle === null ? [] : ['verify' => $caBundle];
     }
 
     protected function defaultAuth(): Authenticator

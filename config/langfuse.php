@@ -47,6 +47,9 @@ return [
     // After a failed export, skip exports this long (shared through the cache) so an unhealthy
     // Langfuse costs one timeout per pause rather than one per request or job. 0 disables it.
     'export_pause_seconds' => env('LANGFUSE_EXPORT_PAUSE_SECONDS', 30),
+    // A private CA to trust for requests to Langfuse, as PEM content or a file path. Unset, the
+    // system CA list applies; set, only this CA is trusted.
+    'ca_cert' => env('LANGFUSE_CA_CERT'),
     // Sent with every request to Langfuse, replacing a default header of the same name in any case
     // (a proxy's auth header, say).
     'additional_headers' => [],
