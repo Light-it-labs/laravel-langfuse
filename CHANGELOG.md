@@ -4,6 +4,8 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-01
+
 ### Changed
 
 - **Breaking:** content capture is now on by default, as in the Python SDK. Set `LANGFUSE_CAPTURE_CONTENT=false` to keep automatically captured inputs and outputs in the app, as 1.x did by default.
@@ -18,5 +20,6 @@ All notable changes to this package are documented here. The format follows [Kee
 
 First release: auto-tracing of `laravel/ai` agents, the Python-style tracing API, prompt management, `Langfuse::fake()`, and OTLP export to Langfuse.
 
-[Unreleased]: https://github.com/Light-it-labs/laravel-langfuse/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/Light-it-labs/laravel-langfuse/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/Light-it-labs/laravel-langfuse/compare/v1.0.0...v2.0.0
 [1.0.0]: https://github.com/Light-it-labs/laravel-langfuse/releases/tag/v1.0.0
